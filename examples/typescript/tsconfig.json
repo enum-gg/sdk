@@ -1,0 +1,11 @@
+{
+  "extends": "../../typescript/tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@enum-gg/sdk": ["../../typescript/src/index.ts"],
+      "discord.js": ["../../typescript/node_modules/discord.js/typings/index.d.ts"]
+    },
+    "typeRoots": ["../../typescript/node_modules/@types"]
+  },
+  "include": ["*.ts", "../starter-bot/typescript/bot.ts"]
+}

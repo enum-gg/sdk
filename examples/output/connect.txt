@@ -1,0 +1,4 @@
+Connected. Waiting for something to change.
+server.players_changed: Friday Night Dust2
+server.map_changed: Friday Night Dust2
+server.offline: Friday Night Dust2

@@ -1,0 +1,6 @@
+Connected.
+server.offline: Friday Night Dust2
+Disconnected, trying again.
+Connected.
+server.online: Friday Night Dust2
+server.map_changed: Friday Night Dust2

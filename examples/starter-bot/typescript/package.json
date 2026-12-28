@@ -1,0 +1,12 @@
+{
+  "name": "enum-discord-status-bot",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": { "start": "node bot.ts" },
+  "dependencies": {
+    "@enum-gg/sdk": "file:enum-gg-sdk-0.4.0.tgz",
+    "discord.js": "^14.16.0"
+  }
+}
