@@ -1,1 +1,3 @@
+Waiting for events on port 3000, at /enum
+The test event arrived. It works.
 Friday Night Dust2 went offline

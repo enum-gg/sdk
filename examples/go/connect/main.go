@@ -32,7 +32,7 @@ func main() {
 		HTTPHeader: http.Header{"Authorization": {"Bearer " + os.Getenv("ENUM_KEY")}},
 	})
 	if err != nil {
-		log.Fatal(err)
+		log.Fatal("Could not connect. Check ENUM_KEY. ", err)
 	}
 
 	// Nothing arrives before you subscribe. This asks for every event of every

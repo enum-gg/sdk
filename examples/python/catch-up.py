@@ -70,7 +70,7 @@ async def main():
             if err.rcvd and err.rcvd.code == 4001:
                 raise SystemExit("The key was revoked or has expired") from None
             wait = 1
-        except OSError:
+        except (OSError, websockets.WebSocketException):
             pass
         print("Disconnected, trying again.", flush=True)
         # Wait longer each time, and not exactly as long as everybody else.

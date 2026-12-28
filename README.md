@@ -8,9 +8,9 @@ Minecraft, FiveM, Palworld, ARK and many more. The API is free.
 | Language | Finished Discord bot | Small examples | SDK |
 |---|---|---|---|
 | TypeScript | [Bot](examples/starter-bot/typescript) | [Examples](examples/typescript) | [`@enum-gg/sdk`](typescript) |
-| Go | [Bot](examples/starter-bot/go) | [Examples](examples/go) | None yet. Copy the connection code from [`enum.go`](examples/starter-bot/go/enum.go) |
-| Rust | [Bot](examples/starter-bot/rust) | [Examples](examples/rust/src/bin) | None yet. Copy the connection code from [`main.rs`](examples/starter-bot/rust/src/main.rs) |
-| Python | [Bot](examples/starter-bot/python) | [Examples](examples/python) | None yet. Copy the connection code from [`bot.py`](examples/starter-bot/python/bot.py) |
+| Go | [Bot](examples/starter-bot/go) | [Examples](examples/go) | [`github.com/enum-gg/sdk/go`](go) |
+| Rust | [Bot](examples/starter-bot/rust) | [Examples](examples/rust/src/bin) | [`enum-gg`](rust) |
+| Python | [Bot](examples/starter-bot/python) | [Examples](examples/python) | [`enum-gg`](python) |
 
 1. Make a project and a key at [enum.gg/console/developers](https://enum.gg/console/developers).
 2. Copy the bot in your language and follow its README.

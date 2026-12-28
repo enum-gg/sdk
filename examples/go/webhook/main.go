@@ -49,6 +49,9 @@ func handle(event Event) {
 	if _, again := seen.LoadOrStore(event.ID, true); again {
 		return
 	}
+	if event.Type == "webhook.test" {
+		log.Println("The test event arrived. It works.")
+	}
 	if s := event.Server; event.Type == "server.offline" && event.Data.Reason != "sleeping" {
 		log.Println(*cmp.Or(s.Label, s.Name, s.ID), "went offline")
 	}
@@ -75,5 +78,7 @@ func main() {
 		go handle(event)
 		w.WriteHeader(http.StatusNoContent)
 	})
-	log.Fatal(http.ListenAndServe(":"+cmp.Or(os.Getenv("PORT"), "3000"), nil))
+	port := cmp.Or(os.Getenv("PORT"), "3000")
+	log.Printf("Waiting for events on port %s, at /enum", port)
+	log.Fatal(http.ListenAndServe(":"+port, nil))
 }

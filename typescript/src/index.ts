@@ -1,3 +1,4 @@
+export { chartUrl, type ChartOptions } from './chart.ts';
 export { EnumClient, type ClientOptions } from './client.ts';
 export { EnumError } from './error.ts';
 export { fileCursor, type CursorStore } from './cursor.ts';

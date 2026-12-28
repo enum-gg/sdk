@@ -37,6 +37,9 @@ async fn receive(
         if !SEEN.lock().unwrap().insert(id) {
             return;
         }
+        if event["type"] == "webhook.test" {
+            println!("The test event arrived. It works.");
+        }
         if event["type"] == "server.offline" && event["data"]["reason"] != "sleeping" {
             let server = &event["server"];
             let name = server["label"].as_str().or(server["name"].as_str());
@@ -57,5 +60,6 @@ async fn main() {
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}"))
         .await
         .expect("port is free");
+    println!("Waiting for events on port {port}, at /enum");
     axum::serve(listener, app).await.expect("server runs");
 }

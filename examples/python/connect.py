@@ -3,17 +3,19 @@
 import asyncio
 import json
 import os
+import sys
 
 import websockets
 
 API = os.environ.get("ENUM_URL", "https://api.enum.gg")
+KEY = os.environ.get("ENUM_KEY") or sys.exit("Set ENUM_KEY first")
 
 
 async def main():
     # A key belongs to one project, so there is no project id to fill in.
     async with websockets.connect(
         API.replace("http", "ws", 1) + "/v1/stream",
-        additional_headers={"Authorization": f"Bearer {os.environ['ENUM_KEY']}"},
+        additional_headers={"Authorization": f"Bearer {KEY}"},
     ) as ws:
         # Nothing arrives before you subscribe. This asks for every event of
         # every server in the project.
@@ -35,4 +37,7 @@ async def main():
                     raise SystemExit(message["message"])
 
 
-asyncio.run(main())
+try:
+    asyncio.run(main())
+except websockets.InvalidStatus as err:
+    sys.exit(f"Enum answered {err.response.status_code}. Check ENUM_KEY.")

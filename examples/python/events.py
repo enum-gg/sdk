@@ -24,7 +24,7 @@ class Refused(Exception):
 async def handle(event):
     server, data = event["server"], event["data"]
     # Strangers write server names, so they must not format text or make links.
-    name = re.sub(r"([\\*_~`|<>\[\]()#])", r"\\\1", server["label"] or server["name"] or server["id"])
+    name = re.sub(r"([\\*_~`|<>\[\]()#:])", r"\\\1", server["label"] or server["name"] or server["id"])
     match event["type"]:
         # A free host putting an empty server to sleep is not an outage.
         case "server.offline" if data["reason"] != "sleeping":

@@ -43,14 +43,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let url = format!("{}/v1/stream", api.replacen("http", "ws", 1));
 
     // A key belongs to one project, so there is no project id to fill in.
-    let bearer = format!("Bearer {}", env::var("ENUM_KEY")?);
+    let bearer = format!(
+        "Bearer {}",
+        env::var("ENUM_KEY").map_err(|_| "Set ENUM_KEY first")?
+    );
     let mut request = url.into_client_request()?;
     request
         .headers_mut()
         .insert("Authorization", bearer.parse()?);
     let (mut socket, _) = connect_async(request)
         .await
-        .map_err(|err| err.to_string())?;
+        .map_err(|err| format!("Could not connect. Check ENUM_KEY. {err}"))?;
 
     // Nothing arrives before you subscribe. This asks for every event of every
     // server in the project.

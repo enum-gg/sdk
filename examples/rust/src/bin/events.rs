@@ -98,7 +98,7 @@ async fn handle(event: &Event) {
 fn plain(name: &str) -> String {
     let mut out = String::new();
     for c in name.chars() {
-        if r"\*_~`|<>[]()#".contains(c) {
+        if r"\*_~`|<>[]()#:".contains(c) {
             out.push('\\');
         }
         out.push(c);
@@ -132,7 +132,10 @@ async fn announce(text: &str) {
         // Too many messages at once. Discord says how long to wait.
         let wait = res.headers().get("retry-after");
         let wait = wait.and_then(|v| v.to_str().ok()?.parse::<f32>().ok());
-        sleep(Duration::from_secs_f32(wait.unwrap_or(1.0).clamp(0.0, 30.0))).await;
+        sleep(Duration::from_secs_f32(
+            wait.unwrap_or(1.0).clamp(0.0, 30.0),
+        ))
+        .await;
     }
 }
 

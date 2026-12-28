@@ -57,6 +57,7 @@ async def apply(http, event):
             server["players"] = None
         case _:
             # Back online, renamed, or new to you: read that one server again.
+            await asyncio.sleep(2)  # it is there a moment after the event
             server = servers[id] = await get(http, "/v1/servers/" + id)
     show(server)
 

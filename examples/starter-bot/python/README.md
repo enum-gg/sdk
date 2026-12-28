@@ -1,7 +1,7 @@
 # Discord status bot
 
-One message in a channel that shows all your game servers and keeps itself up to
-date, plus a line when a server goes down or comes back. Yours to change. One bot covers all the servers in your project.
+One message in a channel with a live card for each of your game servers: map,
+players, a chart and a Join button. Plus a line when a server goes down or comes back. Yours to change. One bot covers all the servers in your project.
 
 Don't want to write code? [Enum Bot](https://enum.gg/bot) does this with one command.
 This is for when you want to change how it looks or what it does.
@@ -10,6 +10,7 @@ You need [Python](https://www.python.org/downloads/) 3.11 or newer.
 
 1. **Make an Enum key.** Open [your developer console](https://enum.gg/console/developers),
    create a project, add your servers and give each one a name, then create a key.
+   Leave both permissions ticked: *Receive events* and *Read servers*.
 2. **Make a Discord bot.** In the [Discord developer portal](https://discord.com/developers/applications)
    create an application and set its name and picture. Under *Bot*, choose
    *Reset Token* and copy it. Under *OAuth2*, find *OAuth2 URL Generator* and
@@ -38,9 +39,12 @@ You need [Python](https://www.python.org/downloads/) 3.11 or newer.
    .venv/bin/python bot.py
    ```
 
-The server list appears in your channel within a few seconds. It stays up to date
+On Windows, write `python` instead of `python3`, and `.venv\Scripts\` instead of
+`.venv/bin/`.
+
+Your servers appear in your channel within a few seconds. It stays up to date
 while this runs. To start it again by itself after a crash or a reboot, see
-[Keep it running](https://enum.gg/guides/make-a-game-server-discord-bot#keep-it-running).
+[Keep it running](https://enum.gg/docs/developers/starter-bot#keep).
 
 It does not ask Enum for news. It reads your servers once when it connects, and
 after that Enum tells it what changed: a map, a player count, an outage. A server
@@ -52,7 +56,8 @@ answered for at least 3 minutes.
 
 ## More than one channel
 
-All your servers share one message in `CHANNEL_ID`. To give some of them a channel
+All your servers share one message in `CHANNEL_ID`. Up to 10 get a card each, which
+is as many as Discord allows in a message. More than that become a list. To give some of them a channel
 of their own, make a file called `channels.json` next to `README.md`:
 
 ```json
@@ -78,6 +83,10 @@ is in the event's `data.current`. Every event is listed in the
 [docs](https://enum.gg/docs/developers/events), and what they need to know about
 the API fits in one file for an AI assistant:
 <https://enum.gg/docs/developers.md>
+
+Two things to add when you want them, each a small program to take from: the
+[names of who is on](https://enum.gg/docs/developers/examples/player-list) and a
+[scoreboard](https://enum.gg/docs/developers/examples/scoreboard).
 
 Stop it and start it again whenever you like: it carries on from the last event it
 handled, up to 7 days back. It keeps that, and which messages are the boards, in

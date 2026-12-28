@@ -7,7 +7,7 @@ use futures_util::{SinkExt, StreamExt};
 use reqwest::Client;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 use tokio_tungstenite::{
     connect_async,
     tungstenite::{Message, client::IntoClientRequest},
@@ -133,6 +133,7 @@ impl State {
             }
             // Back online, renamed, or new to you: read that one server again.
             _ => {
+                sleep(Duration::from_secs(2)).await; // it is there a moment after
                 let server = self.get(&format!("/v1/servers/{id}")).await?;
                 self.servers.insert(id.clone(), server);
             }

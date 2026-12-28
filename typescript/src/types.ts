@@ -30,6 +30,57 @@ export interface Server {
   country: string | null;
   lastCheckedAt: string | null;
   lastOnlineAt: string | null;
+  /**
+   * What this server can tell you, so you need no table of games. Not affected
+   * by it being off right now. New ones can appear: ignore those you do not know.
+   */
+  capabilities: Capability[];
+  /** A picture of the last day's players. Needs no key. Add options with `chartUrl()`. */
+  chartUrl: string;
+  /** A picture for a card: the server's own icon where we have one, else the cover of its game. */
+  imageUrl: string | null;
+}
+
+/** The ones known to this version. The rest of the type lets newer ones through. */
+export type Capability =
+  | 'player_count' | 'player_list' | 'player_score' | 'player_ping' | 'player_team' | 'player_bot'
+  | 'current_map' | 'game_mode' | 'version' | 'password'
+  | (string & {});
+
+/**
+ * Who is on a server. `state` says whether that is known:
+ *
+ * - `known`: `players` is everybody.
+ * - `empty`: nobody is on.
+ * - `count_only`: the game or the server does not send names. `count` is all there is.
+ * - `hidden`: Enum does not show this server's names.
+ * - `offline`: the server is off or asleep.
+ * - `unknown`: not known right now. Read it again in a minute.
+ */
+export interface PlayerList {
+  state: 'known' | 'empty' | 'count_only' | 'hidden' | 'offline' | 'unknown';
+  count: number | null;
+  max: number | null;
+  /**
+   * Longest on first, then bots. Players choose their names, so escape them.
+   * Those with the same name are one row, which has no score, ping or team.
+   */
+  players: Player[];
+  /** When Enum last looked. */
+  asOf: string | null;
+}
+
+/** Null means the game or the server does not say. It never means 0. */
+export interface Player {
+  name: string;
+  /** When Enum first saw them on. Null when they were on before Enum looked. */
+  joinedAt: string | null;
+  /** What the game puts on its scoreboard: kills in one game, points in another. Can be negative. */
+  score: number | null;
+  pingMs: number | null;
+  team: string | null;
+  /** True for a bot, which `count` leaves out. */
+  bot: boolean | null;
 }
 
 export interface Join {
@@ -86,6 +137,29 @@ export type RenamedEvent = Event<'server.renamed', Change>;
  */
 export type PlayersChangedEvent = Event<'server.players_changed', { previousPlayers: number; players: number }>;
 
+export interface Moved {
+  /**
+   * Who. Null when that is not known, when the names are hidden, or when more
+   * than 20 moved at once. Players choose their names, so escape them.
+   */
+  names: string[] | null;
+  count: number;
+  /** How many are on after it. */
+  players: number;
+}
+
+/** Live only, and sent only to a stream that asks for it by adding a handler or naming it in `events`. */
+export type PlayersJoinedEvent = Event<'server.players_joined', Moved>;
+/** Live only, and sent only to a stream that asks for it by adding a handler or naming it in `events`. */
+export type PlayersLeftEvent = Event<'server.players_left', Moved>;
+/**
+ * A score, ping or team changed, or somebody came or went: the whole list as it
+ * is now. Live only, sent only to a stream that asks for it, at most once per
+ * check and never to a webhook. `rows` is null when the list is too long to
+ * send. Then read it with `servers.players()`, at most once a minute.
+ */
+export type ScoreboardChangedEvent = Event<'server.scoreboard_changed', { rows: Player[] | null; players: number }>;
+
 export type ServerEvent =
   | OnlineEvent
   | OfflineEvent
@@ -93,7 +167,10 @@ export type ServerEvent =
   | ModeChangedEvent
   | VersionChangedEvent
   | RenamedEvent
-  | PlayersChangedEvent;
+  | PlayersChangedEvent
+  | PlayersJoinedEvent
+  | PlayersLeftEvent
+  | ScoreboardChangedEvent;
 
 export type EventType = ServerEvent['type'];
 

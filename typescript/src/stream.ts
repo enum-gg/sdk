@@ -2,21 +2,37 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { sleep } from './sleep.ts';
 import type { CursorStore } from './cursor.ts';
 import { EnumError } from './error.ts';
-import type { EventType, Server, ServerEvent, StreamMessage } from './types.ts';
+import { Rosters } from './rosters.ts';
+import type { EventType, PlayerList, Server, ServerEvent, StreamMessage } from './types.ts';
 
 export interface StreamOptions {
   /** Server ids. Leave out for every server in the project, including ones added later. */
-  servers?: string[];
-  /** Leave out for every kind of event. */
-  events?: EventType[];
+  servers?: string[] | undefined;
+  /**
+   * Leave out for every kind of event. Player names come only if you add a
+   * handler for `server.players_joined`, `server.players_left` or
+   * `server.scoreboard_changed`, or name them here.
+   */
+  events?: EventType[] | undefined;
   /** Where to remember the last finished event, for example `fileCursor('cursor.txt')`. */
-  cursor?: CursorStore;
+  cursor?: CursorStore | undefined;
   /**
    * Keep `stream.servers` up to date, so your bot can always show the current
    * state without asking for it. The servers are read when it connects and then
    * changed by events. The key must be allowed to read servers.
    */
-  track?: boolean;
+  track?: boolean | undefined;
+  /**
+   * With `track`, also keep `stream.players`: who is on each server. The lists
+   * are read when it connects and then changed by events.
+   */
+  players?: boolean | undefined;
+  /**
+   * With `players`, also keep each player's score, ping, team and whether it is
+   * a bot, as far as the game says. Without it those are null. It is a message
+   * per server per check, so leave it out if you only show names.
+   */
+  scores?: boolean | undefined;
 }
 
 type EventHandlers = { [T in EventType]: (event: Extract<ServerEvent, { type: T }>) => unknown };
@@ -48,15 +64,18 @@ interface Transport {
   check(signal: AbortSignal): Promise<unknown>;
   servers(signal: AbortSignal): Promise<Server[]>;
   server(id: string, signal: AbortSignal): Promise<Server>;
+  players(id: string, signal: AbortSignal): Promise<PlayerList>;
 }
 
 const KEY_REVOKED = 4001;
 const TRY_LATER = 1013;
-const NAMES = new Set([
-  'event', 'connected', 'servers', 'disconnected', 'resync', 'error',
+/** Sent only to a stream that names them. */
+const BY_NAME: EventType[] = ['server.players_joined', 'server.players_left', 'server.scoreboard_changed'];
+const EVENTS: EventType[] = [
   'server.online', 'server.offline', 'server.map_changed', 'server.mode_changed', 'server.version_changed', 'server.renamed',
-  'server.players_changed',
-]);
+  'server.players_changed', ...BY_NAME,
+];
+const NAMES = new Set<string>(['event', 'connected', 'servers', 'disconnected', 'resync', 'error', ...EVENTS]);
 const FIRST_WAIT_MS = 1_000;
 const MAX_WAIT_MS = 30_000;
 /**
@@ -67,6 +86,14 @@ const MAX_WAIT_MS = 30_000;
 export const timing = {
   heartbeat: 60_000, silence: 20_000, connect: 20_000, readAgain: 10 * 60_000, tryLater: 10_000, slowHandler: 60_000, maxWaiting: 10_000,
 };
+
+/**
+ * @internal How long to wait before connecting again. Spread out, so a restart
+ * on our side does not bring everybody back at once.
+ */
+export function pause(least: number, wait: number, random = Math.random()): number {
+  return Math.max(least, wait / 2) + random * Math.min(Math.max(least, wait) / 2, MAX_WAIT_MS / 2);
+}
 
 /** The stream whose handler is running, so that close() inside one does not wait for itself. */
 const inside = new AsyncLocalStorage<EventStream>();
@@ -81,6 +108,7 @@ export class EventStream {
   readonly #transport: Transport;
   readonly #handlers = new Map<string, Array<(arg: never) => unknown>>();
   readonly #servers = new Map<string, Server>();
+  readonly #rosters: Rosters | null;
   #readAt = 0;
   #cursor: string | null = null;
   #stopped: Promise<void> | null = null;
@@ -91,8 +119,11 @@ export class EventStream {
   /** @internal Use `client.stream()`. */
   constructor(options: StreamOptions, transport: Transport) {
     if (options.track && options.events) throw new TypeError('track needs every kind of event, so leave out events.');
+    if (options.players && !options.track) throw new TypeError('players needs track: true.');
+    if (options.scores && !options.players) throw new TypeError('scores needs players: true.');
     this.#options = options;
     this.#transport = transport;
+    this.#rosters = options.players ? new Rosters((id) => transport.players(id, this.#closing.signal), (err) => this.#failed(err), this.#closing.signal, options.scores) : null;
   }
 
   /**
@@ -102,6 +133,15 @@ export class EventStream {
   get servers(): ReadonlyMap<string, Server> {
     if (!this.#options.track) throw new Error('Pass track: true to stream() to use stream.servers.');
     return this.#servers;
+  }
+
+  /**
+   * Who is on each server now, by server id. Needs `track: true` and
+   * `players: true`. Like `servers`, it is changed before your handlers run.
+   */
+  get players(): ReadonlyMap<string, PlayerList> {
+    if (!this.#rosters) throw new Error('Pass track: true and players: true to stream() to use stream.players.');
+    return this.#rosters.lists;
   }
 
   /** The last event this stream finished. */
@@ -172,8 +212,7 @@ export class EventStream {
         if (status === 401 || status === 403 || (status === 400 && refused && !everLive)) throw err;
         await this.#emit('error', err);
       }
-      // Spread out, so a restart on our side does not bring everybody back at once.
-      await sleep(Math.max(least, wait / 2) + Math.random() * (wait / 2), this.#closing.signal);
+      await sleep(pause(least, wait), this.#closing.signal);
       wait = Math.min(wait * 2, MAX_WAIT_MS);
     }
   }
@@ -252,7 +291,7 @@ export class EventStream {
       // Finish what waits here, then connect again for the rest.
       full = true;
       closed(0);
-      this.#warnOnce('full', 'Your handlers are slower than the events. Reconnecting after the ones that wait. Player counts sent meanwhile are lost.');
+      this.#warnOnce('full', 'Your handlers are slower than the events. Reconnecting after the ones that wait. Changes in players sent meanwhile are lost.');
     });
     try {
       return { code: await done, refused };
@@ -267,7 +306,15 @@ export class EventStream {
 
   #subscribe(socket: WebSocket, after: string | null): void {
     if (socket.readyState !== WebSocket.OPEN) return;
-    socket.send(JSON.stringify({ type: 'subscribe', servers: this.#options.servers ?? null, events: this.#options.events ?? null, after }));
+    socket.send(JSON.stringify({ type: 'subscribe', servers: this.#options.servers ?? null, events: this.#wanted(), after }));
+  }
+
+  /** Null is every kind but the ones that must be named, so to get one of those we name the rest too. */
+  #wanted(): EventType[] | null {
+    if (this.#options.events) return this.#options.events;
+    const keeps = (type: EventType) => (type === 'server.scoreboard_changed' ? this.#options.scores : this.#rosters);
+    const named = BY_NAME.filter((type) => keeps(type) || this.#handlers.has(type));
+    return named.length ? EVENTS.filter((type) => !BY_NAME.includes(type) || named.includes(type)) : null;
   }
 
   async #handle(message: StreamMessage, giveUp: (err: EnumError) => void): Promise<void> {
@@ -303,21 +350,29 @@ export class EventStream {
     const only = this.#options.servers;
     const servers = await this.#transport.servers(this.#closing.signal);
     this.#readAt = Date.now();
+    const held = new Map(this.#servers);
     this.#servers.clear();
-    for (const server of servers) if (!only || only.includes(server.id)) this.#servers.set(server.id, server);
+    for (const server of servers) if (!only || only.includes(server.id)) this.#servers.set(server.id, newest(server, held.get(server.id)));
+    await this.#rosters?.read(this.#servers.values());
   }
 
   /** Changes what we hold the way an event says. */
   async #apply(event: ServerEvent): Promise<void> {
+    await this.#applyToServer(event);
+    await this.#rosters?.apply(event, this.#servers.get(event.server.id));
+  }
+
+  async #applyToServer(event: ServerEvent): Promise<void> {
     const { id } = event.server;
     const server = this.#servers.get(id);
+    if (server && BY_NAME.includes(event.type)) return; // a changed count has its own event
     // Caught up on after a read that already had something newer.
     if (server?.lastCheckedAt && Date.parse(event.recordedAt) < Date.parse(server.lastCheckedAt)) return;
     const change = (now: Partial<Server>) => void this.#servers.set(id, { ...server!, ...now, lastCheckedAt: event.recordedAt });
     if (server) {
       switch (event.type) {
         case 'server.offline':
-          return change({ status: event.data.reason === 'sleeping' ? 'sleeping' : 'offline', players: null });
+          return change({ status: event.data.reason === 'sleeping' ? 'sleeping' : 'offline', players: null, lastOnlineAt: event.occurredAt });
         case 'server.map_changed':
           return change({ map: event.data.current });
         case 'server.mode_changed':
@@ -392,6 +447,13 @@ export class EventStream {
     this.#warned.add(what);
     void this.#emit('error', new Error(message));
   }
+}
+
+/** A server we read, with what events said since. They come a moment before the state is saved. */
+function newest(read: Server, held: Server | undefined): Server {
+  if (!held?.lastCheckedAt || !read.lastCheckedAt || Date.parse(read.lastCheckedAt) >= Date.parse(held.lastCheckedAt)) return read;
+  const { status, players, map, mode, version, name, lastCheckedAt } = held;
+  return { ...read, status, players, map, mode, version, name, lastCheckedAt };
 }
 
 function asEnumError(err: unknown): EnumError {

@@ -9,11 +9,11 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
-  EnumClient, EnumError, fileCursor, type Server, type ServerEvent,
+  EnumClient, EnumError, chartUrl, fileCursor, type Server, type ServerEvent,
 } from '@enum-gg/sdk';
 import {
-  Client, DiscordAPIError, EmbedBuilder, Events, GatewayIntentBits,
-  RESTJSONErrorCodes, escapeMarkdown, type Message, type SendableChannels,
+  ActionRowBuilder, ButtonBuilder, ButtonStyle, Client, DiscordAPIError, EmbedBuilder,
+  Events, GatewayIntentBits, RESTJSONErrorCodes, type Message, type SendableChannels,
 } from 'discord.js';
 
 try {
@@ -58,46 +58,96 @@ function channelIdsOf(server: Named): string[] {
   return ids.length ? ids : [CHANNEL_ID];
 }
 
-const MARK = { online: '🟢', offline: '🔴', sleeping: '🌙', unknown: '⚪' };
-function nameOf({ label, name, id }: Named): string {
-  const best = label ?? name ?? stream.servers.get(id)?.join.address ?? id;
-  return escapeMarkdown(best, { maskedLink: true });
+const nameOf = ({ label, name, id }: Named): string =>
+  label ?? name ?? stream.servers.get(id)?.join.address ?? id;
+// Strangers write server names, so nothing in them may format text or make links.
+const plain = (text: string) => text.replace(/[\\*_~`|<>[\]()#:]/g, '\\$&');
+
+const LOOK = {
+  online: { mark: '🟢', word: 'Online', color: 0x57f287 },
+  offline: { mark: '🔴', word: 'Offline', color: 0xff4d4d },
+  sleeping: { mark: '🌙', word: 'Sleeping', color: 0x99aab5 },
+  unknown: { mark: '⚪', word: 'Not checked yet', color: 0x99aab5 },
+};
+const look = (server: Server) => LOOK[server.status] ?? LOOK.unknown;
+const canJoin = (server: Server) => server.status === 'online' && server.join.url;
+const flag = (country: string | null) =>
+  country ? `${String.fromCodePoint(...[...country].map((c) => 0x1f1a5 + c.charCodeAt(0)))} ` : '';
+// By character, so that an emoji is never cut in half.
+const clip = (text: string, length: number) => [...text].slice(0, length).join('');
+const box = (text: string) => `\`\`\`${clip(text.replaceAll('`', "'"), 60)}\`\`\``;
+
+// One server as a card. Change this to change how the bot looks.
+function card(server: Server): EmbedBuilder {
+  const { game, map, mode, players, password, join, imageUrl, lastOnlineAt } = server;
+  const { mark, word, color } = look(server);
+  const embed = new EmbedBuilder()
+    .setColor(color)
+    .setAuthor({ name: `${game?.name ?? ''} ${mark} ${word}`.trim() })
+    .setTitle(flag(server.country) + clip(nameOf(server), 120))
+    .setURL(server.url)
+    .setThumbnail(imageUrl ?? null)
+    // The last 24 hours. A new version makes Discord load a new picture.
+    .setImage(chartUrl(server, { color: '57f287', title: false, version: tenMinutes() }));
+  if (server.status !== 'online' && lastOnlineAt) {
+    embed.setDescription(`Last online <t:${Math.floor(Date.parse(lastOnlineAt) / 1000)}:R>`);
+  }
+  const add = (name: string, value: string) => embed.addFields({ name, value, inline: true });
+  if (map) add('Map', box(map));
+  if (players) add('Players', box(`${players.current} / ${players.max}`));
+  if (mode) add('Mode', box(mode));
+  if (password) add('Locked', box('yes'));
+  if (join.address) add('Address', `\`${join.address}\``);
+  return embed;
 }
+const tenMinutes = () => String(Math.floor(Date.now() / 600_000));
 
-// Discord allows 4096 characters.
-const ROOM = 4000;
-
+// A server as one line, for a channel with too many of them for cards.
 function lineOf(server: Server): string {
   const { players, status, map, password, join, url } = server;
-  const name = nameOf(server).replace(/\\?[[\]]/g, '');
   const count = players ? `${players.current}/${players.max}` : status;
-  const where = map ? `, ${escapeMarkdown(map)}` : '';
-  const parts = [`${MARK[status]} [${name}](${url}) ${count}${where}`];
+  const parts = [`${look(server).mark} **${plain(nameOf(server))}** ${count}`];
+  if (map) parts.push(`on ${plain(map)}`);
   if (password) parts.push('🔒');
   // join.url is a web link that starts the game. Discord takes no steam:// links.
-  if (status === 'online' && join.url) parts.push(`[Join](${join.url})`);
+  parts.push(canJoin(server) ? `[Join](${join.url})` : `[Details](${url})`);
   return parts.join(' ');
 }
 
-function embed(servers: Server[]): EmbedBuilder {
+function list(servers: Server[]): EmbedBuilder {
   const lines: string[] = [];
   let used = 0;
   for (const server of servers) {
     const line = lineOf(server);
     used += line.length + 1;
-    if (used > ROOM) break;
+    if (used > 4000) break; // Discord allows 4096 characters
     lines.push(line);
   }
   if (servers.length > lines.length) lines.push(`and ${servers.length - lines.length} more`);
   const nothing = stream.servers.size
     ? 'No servers in this channel.'
     : 'No servers yet. Add one at https://enum.gg/console/developers';
-  return new EmbedBuilder()
-    .setTitle('Servers')
-    .setDescription(lines.join('\n') || nothing)
-    // The API is free and asks for this credit.
-    .setFooter({ text: 'Powered by enum.gg' })
-    .setTimestamp();
+  return new EmbedBuilder().setTitle('Servers').setDescription(lines.join('\n') || nothing);
+}
+
+// What the status message shows: cards with a button to join, or a list.
+function board(servers: Server[]) {
+  // Discord allows 10 cards in a message.
+  const cards = servers.length > 0 && servers.length <= 10;
+  const embeds = cards ? servers.map(card) : [list(servers)];
+  // The API is free and asks for this credit.
+  embeds.at(-1)?.setFooter({ text: 'Powered by enum.gg' }).setTimestamp();
+  const buttons = (cards ? servers : []).filter(canJoin).map((server) =>
+    new ButtonBuilder()
+      .setStyle(ButtonStyle.Link)
+      .setLabel(servers.length > 1 ? `Join ${clip(nameOf(server), 30)}` : 'Join')
+      .setEmoji('🚀')
+      .setURL(server.join.url!));
+  const components = []; // 5 buttons in a row
+  while (buttons.length) {
+    components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(buttons.splice(0, 5)));
+  }
+  return { embeds, components };
 }
 
 // Any other failure is Discord having a bad moment: the board is still there.
@@ -150,12 +200,12 @@ class Board {
     }
     // Every server has a channel of its own, so this one needs no board.
     if (!this.#message && !servers.length && stream.servers.size) return;
-    const embeds = [embed(servers)];
+    const content = board(servers);
     if (this.#message) {
-      this.#message = await this.#message.edit({ embeds }).catch(ifDeleted);
+      this.#message = await this.#message.edit(content).catch(ifDeleted);
       if (this.#message) return;
     }
-    this.#message = await this.#channel.send({ embeds });
+    this.#message = await this.#channel.send(content);
     await writeFile(this.#file, this.#message.id);
   }
 }
@@ -200,10 +250,10 @@ const when = (event: ServerEvent) =>
 stream.on('server.offline', async (event) => {
   // A free host putting an empty server to sleep is not an outage.
   if (event.data.reason === 'sleeping') return;
-  await post(event.server, `🔴 **${nameOf(event.server)}** went offline ${when(event)}`);
+  await post(event.server, `🔴 **${plain(nameOf(event.server))}** went offline ${when(event)}`);
 });
 stream.on('server.online', async (event) => {
-  await post(event.server, `🟢 **${nameOf(event.server)}** is online ${when(event)}`);
+  await post(event.server, `🟢 **${plain(nameOf(event.server))}** is online ${when(event)}`);
 });
 stream.on('event', (event) => {
   for (const id of channelIdsOf(event.server)) void boards.get(id)?.refresh();

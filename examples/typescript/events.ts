@@ -8,7 +8,7 @@ const stream = api.stream({ cursor: fileCursor('cursor.txt') });
 
 // Strangers write server names, so they must not format text or make links.
 const nameOf = ({ label, name, id }: ServerEvent['server']) =>
-  (label ?? name ?? id).replace(/[\\*_~`|<>[\]()#]/g, '\\$&');
+  (label ?? name ?? id).replace(/[\\*_~`|<>[\]()#:]/g, '\\$&');
 
 // Posts to the channel webhook in DISCORD_WEBHOOK, or prints.
 async function announce(text: string) {

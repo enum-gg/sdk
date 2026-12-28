@@ -40,17 +40,22 @@ var errToken = errors.New("Discord refused DISCORD_TOKEN. In the developer porta
 
 // --- what Discord shows ------------------------------------------------------
 
-var mark = map[string]string{
-	"online": "🟢", "offline": "🔴", "sleeping": "🌙", "unknown": "⚪",
+type look struct {
+	mark, word string
+	color      int
+}
+
+var looks = map[string]look{
+	"online":   {"🟢", "Online", 0x57f287},
+	"offline":  {"🔴", "Offline", 0xff4d4d},
+	"sleeping": {"🌙", "Sleeping", 0x99aab5},
+	"unknown":  {"⚪", "Not checked yet", 0x99aab5},
 }
 
 // Strangers write server names, so nothing in them may format text or make links.
 var markdown = strings.NewReplacer(`\`, `\\`, `*`, `\*`, `_`, `\_`, `~`, `\~`,
 	"`", "\\`", `|`, `\|`, `<`, `\<`, `>`, `\>`, `[`, `\[`, `]`, `\]`,
 	`(`, `\(`, `)`, `\)`, `#`, `\#`, `:`, `\:`)
-
-// Brackets would end a link, so they go when the name is one.
-var noBrackets = strings.NewReplacer(`[`, ``, `]`, ``)
 
 func (s *Server) name() string { return *cmp.Or(s.Label, s.Name, &s.ID) }
 
@@ -105,25 +110,149 @@ func alert(event Event) {
 	}
 }
 
+func (s *Server) look() look {
+	if l, ok := looks[s.Status]; ok {
+		return l
+	}
+	return looks["unknown"]
+}
+
+func (s *Server) canJoin() bool { return s.Status == "online" && s.Join.URL != nil }
+
+func (s *Server) locked() bool { return s.Password != nil && *s.Password }
+
+// flag turns "DE" into its flag.
+func flag(country *string) string {
+	if country == nil {
+		return ""
+	}
+	var out []rune
+	for _, letter := range *country {
+		out = append(out, 0x1F1A5+letter)
+	}
+	return string(out) + " "
+}
+
+func clip(text string, most int) string {
+	letters := []rune(text)
+	return string(letters[:min(len(letters), most)])
+}
+
+func box(text string) string {
+	return "```" + clip(strings.ReplaceAll(text, "`", "'"), 60) + "```"
+}
+
+// card shows one server. Change this to change how the bot looks.
+func (s *Server) card() *discordgo.MessageEmbed {
+	look := s.look()
+	status := look.mark + " " + look.word
+	if s.Game != nil && s.Game.Name != nil {
+		status = *s.Game.Name + " " + status
+	}
+	embed := &discordgo.MessageEmbed{
+		Author: &discordgo.MessageEmbedAuthor{Name: status},
+		Title:  flag(s.Country) + clip(s.name(), 120),
+		URL:    s.URL,
+		Color:  look.color,
+		// The last 24 hours. A new v makes Discord load a new picture.
+		Image: &discordgo.MessageEmbedImage{
+			URL: fmt.Sprintf("%s?color=57f287&title=off&v=%d", s.ChartURL, time.Now().Unix()/600),
+		},
+	}
+	if s.ImageURL != nil {
+		embed.Thumbnail = &discordgo.MessageEmbedThumbnail{URL: *s.ImageURL}
+	}
+	if s.Status != "online" && s.LastOnlineAt != nil {
+		embed.Description = fmt.Sprintf("Last online <t:%d:R>", s.LastOnlineAt.Unix())
+	}
+	add := func(name, value string) {
+		field := &discordgo.MessageEmbedField{Name: name, Value: value, Inline: true}
+		embed.Fields = append(embed.Fields, field)
+	}
+	if s.Map != nil {
+		add("Map", box(*s.Map))
+	}
+	if s.Players != nil {
+		add("Players", box(fmt.Sprintf("%d / %d", s.Players.Current, s.Players.Max)))
+	}
+	if s.Mode != nil {
+		add("Mode", box(*s.Mode))
+	}
+	if s.locked() {
+		add("Locked", box("yes"))
+	}
+	if s.Join.Address != nil {
+		add("Address", "`"+*s.Join.Address+"`")
+	}
+	return embed
+}
+
+// line shows a server in one line, for a channel with too many of them for cards.
 func (s *Server) line() string {
-	name := markdown.Replace(noBrackets.Replace(s.name()))
-	line := fmt.Sprintf("%s [%s](%s) ", mark[s.Status], name, s.URL)
+	line := fmt.Sprintf("%s **%s** ", s.look().mark, markdown.Replace(s.name()))
 	if s.Players != nil {
 		line += fmt.Sprintf("%d/%d", s.Players.Current, s.Players.Max)
 	} else {
 		line += s.Status
 	}
 	if s.Map != nil {
-		line += ", " + markdown.Replace(*s.Map)
+		line += " on " + markdown.Replace(*s.Map)
 	}
-	if s.Password != nil && *s.Password {
+	if s.locked() {
 		line += " 🔒"
 	}
 	// Join.URL is a web link that starts the game. Discord takes no steam:// links.
-	if s.Status == "online" && s.Join.URL != nil {
-		line += fmt.Sprintf(" [Join](%s)", *s.Join.URL)
+	if s.canJoin() {
+		return line + fmt.Sprintf(" [Join](%s)", *s.Join.URL)
 	}
-	return line
+	return line + fmt.Sprintf(" [Details](%s)", s.URL)
+}
+
+func list(mine []*Server) *discordgo.MessageEmbed {
+	var lines []string
+	used := 0
+	for _, server := range mine {
+		line := server.line()
+		// Discord allows 4096 characters, and counts an emoji as two.
+		used += len(utf16.Encode([]rune(line))) + 1
+		if used > 4000 {
+			lines = append(lines, fmt.Sprintf("and %d more", len(mine)-len(lines)))
+			break
+		}
+		lines = append(lines, line)
+	}
+	switch {
+	case len(servers) == 0:
+		lines = []string{"No servers yet. Add one at https://enum.gg/console/developers"}
+	case len(mine) == 0:
+		lines = []string{"No servers in this channel."}
+	}
+	return &discordgo.MessageEmbed{Title: "Servers", Description: strings.Join(lines, "\n")}
+}
+
+// joinButtons has 5 in a row, which is what Discord allows.
+func joinButtons(mine []*Server) []discordgo.MessageComponent {
+	var buttons []discordgo.MessageComponent
+	for _, server := range mine {
+		if !server.canJoin() {
+			continue
+		}
+		label := "Join"
+		if len(mine) > 1 {
+			label = "Join " + clip(server.name(), 30)
+		}
+		buttons = append(buttons, discordgo.Button{
+			Style: discordgo.LinkButton,
+			Label: label,
+			Emoji: &discordgo.ComponentEmoji{Name: "🚀"},
+			URL:   *server.Join.URL,
+		})
+	}
+	rows := []discordgo.MessageComponent{} // empty, not nil: that takes old ones away
+	for row := range slices.Chunk(buttons, 5) {
+		rows = append(rows, discordgo.ActionsRow{Components: row})
+	}
+	return rows
 }
 
 // Board is the status message in one channel.
@@ -142,42 +271,34 @@ func (b *Board) update() {
 	}
 }
 
-// embed is nil when this channel needs no board, because every server has a channel
-// of its own.
-func (b *Board) embed() *discordgo.MessageEmbed {
+// content is what the message shows: cards with buttons to join, or a list. It is nil
+// when this channel needs no board, because every server has a channel of its own.
+func (b *Board) content() *discordgo.MessageSend {
 	mu.Lock()
 	defer mu.Unlock()
-	var lines []string
-	mine, used := 0, 0
+	var mine []*Server
 	for _, server := range servers {
-		if !slices.Contains(server.channelIDs(), b.channel.ID) {
-			continue
-		}
-		mine++
-		line := server.line()
-		// Discord allows 4096 characters, and counts an emoji as two.
-		used += len(utf16.Encode([]rune(line))) + 1
-		if used <= 4000 {
-			lines = append(lines, line)
+		if slices.Contains(server.channelIDs(), b.channel.ID) {
+			mine = append(mine, server)
 		}
 	}
-	switch {
-	case len(servers) == 0:
-		lines = []string{"No servers yet. Add one at https://enum.gg/console/developers"}
-	case mine == 0 && b.message == "":
+	if len(mine) == 0 && len(servers) > 0 && b.message == "" {
 		return nil
-	case mine == 0:
-		lines = []string{"No servers in this channel."}
-	case mine > len(lines):
-		lines = append(lines, fmt.Sprintf("and %d more", mine-len(lines)))
 	}
-	// The API is free and asks for the credit in the footer.
-	return &discordgo.MessageEmbed{
-		Title:       "Servers",
-		Description: strings.Join(lines, "\n"),
-		Timestamp:   time.Now().Format(time.RFC3339),
-		Footer:      &discordgo.MessageEmbedFooter{Text: "Powered by enum.gg"},
+	content := &discordgo.MessageSend{Components: []discordgo.MessageComponent{}}
+	if len(mine) == 0 || len(mine) > 10 { // Discord allows 10 cards in a message
+		content.Embeds = []*discordgo.MessageEmbed{list(mine)}
+	} else {
+		for _, server := range mine {
+			content.Embeds = append(content.Embeds, server.card())
+		}
+		content.Components = joinButtons(mine)
 	}
+	// The API is free and asks for this credit.
+	last := content.Embeds[len(content.Embeds)-1]
+	last.Footer = &discordgo.MessageEmbedFooter{Text: "Powered by enum.gg"}
+	last.Timestamp = time.Now().Format(time.RFC3339)
+	return content
 }
 
 // keep edits the message when something changed, at most every 10 seconds. It ends
@@ -200,18 +321,20 @@ func (b *Board) keep() error {
 }
 
 func (b *Board) show() error {
-	embed := b.embed()
-	if embed == nil {
+	content := b.content()
+	if content == nil {
 		return nil
 	}
 	if b.message != "" {
-		_, err := discord.ChannelMessageEditEmbed(b.channel.ID, b.message, embed)
+		_, err := discord.ChannelMessageEditComplex(&discordgo.MessageEdit{
+			Channel: b.channel.ID, ID: b.message, Embeds: &content.Embeds, Components: &content.Components,
+		})
 		if !hasStatus(err, http.StatusNotFound) {
 			return err
 		}
 		b.message = "" // somebody deleted it
 	}
-	sent, err := discord.ChannelMessageSendEmbed(b.channel.ID, embed)
+	sent, err := discord.ChannelMessageSendComplex(b.channel.ID, content)
 	if err != nil {
 		return err
 	}
@@ -258,14 +381,14 @@ func hasStatus(err error, status int) bool {
 // loadSettings reads .env. A host can also set them another way.
 func loadSettings() {
 	file, _ := os.ReadFile(".env")
-	for line := range strings.Lines(string(file)) {
+	for line := range strings.Lines(strings.TrimPrefix(string(file), "\ufeff")) {
 		name, value, isSetting := strings.Cut(line, "=")
 		if !isSetting || strings.HasPrefix(line, "#") {
 			continue
 		}
 		name = strings.TrimSpace(name)
 		if _, isSet := os.LookupEnv(name); !isSet {
-			os.Setenv(name, strings.TrimSpace(value))
+			os.Setenv(name, strings.Trim(strings.TrimSpace(value), `"'`))
 		}
 	}
 	var missing []string

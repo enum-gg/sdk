@@ -51,6 +51,8 @@ class Handler(BaseHTTPRequestHandler):
         if event["id"] in seen:
             return
         seen.add(event["id"])
+        if event["type"] == "webhook.test":
+            print("The test event arrived. It works.", flush=True)
         if event["type"] == "server.offline" and event["data"]["reason"] != "sleeping":
             server = event["server"]
             print(server["label"] or server["name"] or server["id"], "went offline", flush=True)
@@ -63,4 +65,6 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     if not SECRET:
         sys.exit("Set ENUM_WEBHOOK_SECRET first")
-    ThreadingHTTPServer(("", int(os.environ.get("PORT", "3000"))), Handler).serve_forever()
+    port = int(os.environ.get("PORT", "3000"))
+    print(f"Waiting for events on port {port}, at /enum", flush=True)
+    ThreadingHTTPServer(("", port), Handler).serve_forever()

@@ -118,6 +118,7 @@ func apply(event Event) error {
 		}
 	default:
 		// Back online, renamed, or new to you: read that one server again.
+		time.Sleep(2 * time.Second) // it is there a moment after the event
 		server = &Server{}
 		if err := get("/v1/servers/"+id, server); err != nil {
 			return err

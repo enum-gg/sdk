@@ -31,16 +31,22 @@ var (
 )
 
 type Server struct {
-	ID            string
-	Label, Name   *string
-	URL           string                // its page on enum.gg
-	Join          struct{ URL *string } // starts the game
-	Status        string                // online, offline, sleeping or unknown
-	Players       *struct{ Current, Max int }
-	Password      *bool // nil when the game does not say
-	Map           *string
-	Mode, Version *string
-	LastCheckedAt *time.Time
+	ID          string
+	Label, Name *string
+	URL         string // its page on enum.gg
+	Join        struct {
+		URL     *string // starts the game
+		Address *string // what players type
+	}
+	Game                        *struct{ Name *string }
+	Status                      string // online, offline, sleeping or unknown
+	Players                     *struct{ Current, Max int }
+	Password                    *bool // nil when the game does not say
+	Map, Mode, Version          *string
+	Country                     *string // two letters
+	ChartURL                    string  // the players of the last day, as a picture
+	ImageURL                    *string // the server's icon, or the cover of its game
+	LastCheckedAt, LastOnlineAt *time.Time
 }
 
 type Event struct {
@@ -172,6 +178,7 @@ func change(event Event) bool {
 		return false
 	case "server.offline":
 		server.Status, server.Players = "offline", nil
+		server.LastOnlineAt = &event.OccurredAt
 		if data.Reason == "sleeping" {
 			server.Status = "sleeping"
 		}

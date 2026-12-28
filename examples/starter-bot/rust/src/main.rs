@@ -23,9 +23,9 @@ use reqwest::StatusCode;
 use serde::de::DeserializeOwned;
 use serde_json::json;
 use serenity::all::{
-    Channel, ChannelId, ClientBuilder, CreateAllowedMentions, CreateEmbed, CreateEmbedFooter,
-    CreateMessage, EditMessage, GatewayError, GatewayIntents, Http, HttpBuilder, MessageId,
-    Timestamp,
+    Channel, ChannelId, ClientBuilder, CreateActionRow, CreateAllowedMentions, CreateEmbed,
+    CreateEmbedFooter, CreateMessage, EditMessage, GatewayError, GatewayIntents, Http, HttpBuilder,
+    MessageId, Timestamp,
 };
 use tokio::{
     sync::Notify,
@@ -286,37 +286,31 @@ impl Bot {
         }
     }
 
-    fn embed(&self, channel: ChannelId) -> CreateEmbed {
+    /// What the message shows: cards with buttons to join, or a list.
+    fn content(&self, channel: ChannelId) -> (Vec<CreateEmbed>, Vec<CreateActionRow>) {
         let servers = self.servers.lock().unwrap();
         let mine = servers
             .iter()
             .filter(|server| self.channels_of(&server.who).contains(&channel));
-        let mut lines: Vec<String> = mine.map(Server::line).collect();
-        if lines.is_empty() {
-            lines.push(if servers.is_empty() {
-                "No servers yet. Add one at https://enum.gg/console/developers".into()
-            } else {
-                "No servers in this channel.".into()
-            });
+        let mine: Vec<&Server> = mine.collect();
+        let mut embeds = Vec::new();
+        let mut buttons = Vec::new();
+        // Discord allows 10 cards in a message.
+        if (1..=10).contains(&mine.len()) {
+            let alone = mine.len() == 1;
+            embeds.extend(mine.iter().map(|server| server.card()));
+            buttons.extend(mine.iter().filter_map(|server| server.join_button(alone)));
+        } else {
+            embeds.push(list(&mine, servers.is_empty()));
         }
-        // Discord allows 4096 characters, and counts an emoji as two.
-        let mut used = 0;
-        let fits = lines.iter().take_while(|line| {
-            used += line.encode_utf16().count() + 1;
-            used <= 4000
-        });
-        let fits = fits.count();
-        if fits < lines.len() {
-            let more = format!("and {} more", lines.len() - fits);
-            lines.truncate(fits);
-            lines.push(more);
+        if let Some(last) = embeds.pop() {
+            // The API is free and asks for this credit.
+            let credit = CreateEmbedFooter::new("Powered by enum.gg");
+            embeds.push(last.footer(credit).timestamp(Timestamp::now()));
         }
-        // The API is free and asks for the credit at the bottom.
-        CreateEmbed::new()
-            .title("Servers")
-            .description(lines.join("\n"))
-            .timestamp(Timestamp::now())
-            .footer(CreateEmbedFooter::new("Powered by enum.gg"))
+        let rows = buttons.chunks(5); // which is what Discord allows
+        let rows = rows.map(|row| CreateActionRow::Buttons(row.to_vec()));
+        (embeds, rows.collect())
     }
 
     /// Edits the message when something changed, at most every 10 seconds.
@@ -352,9 +346,11 @@ impl Bot {
         board: &Board,
         message: &mut Option<MessageId>,
     ) -> Result<(), Box<dyn Error>> {
-        let embed = self.embed(board.channel);
+        let (embeds, rows) = self.content(board.channel);
         if let Some(id) = *message {
-            let edit = EditMessage::new().embed(embed.clone());
+            let edit = EditMessage::new()
+                .embeds(embeds.clone())
+                .components(rows.clone());
             match board.channel.edit_message(&self.discord, id, edit).await {
                 // Somebody deleted it, so post a new one.
                 Err(err) if status_of(&err) == Some(StatusCode::NOT_FOUND) => *message = None,
@@ -362,12 +358,38 @@ impl Bot {
                 Ok(_) => return Ok(()),
             }
         }
-        let new = CreateMessage::new().embed(embed);
+        let new = CreateMessage::new().embeds(embeds).components(rows);
         let id = board.channel.send_message(&self.discord, new).await?.id;
         *message = Some(id);
         save(&board.file, &id.to_string())?;
         Ok(())
     }
+}
+
+fn list(mine: &[&Server], none_at_all: bool) -> CreateEmbed {
+    let mut lines: Vec<String> = mine.iter().map(|server| server.line()).collect();
+    if lines.is_empty() {
+        lines.push(if none_at_all {
+            "No servers yet. Add one at https://enum.gg/console/developers".into()
+        } else {
+            "No servers in this channel.".into()
+        });
+    }
+    // Discord allows 4096 characters, and counts an emoji as two.
+    let mut used = 0;
+    let fits = lines.iter().take_while(|line| {
+        used += line.encode_utf16().count() + 1;
+        used <= 4000
+    });
+    let fits = fits.count();
+    if fits < lines.len() {
+        let more = format!("and {} more", lines.len() - fits);
+        lines.truncate(fits);
+        lines.push(more);
+    }
+    CreateEmbed::new()
+        .title("Servers")
+        .description(lines.join("\n"))
 }
 
 /// The HTTP status, when that is what went wrong.

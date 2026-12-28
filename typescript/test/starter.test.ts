@@ -11,12 +11,19 @@ import { WebSocketServer, type WebSocket as Socket } from 'ws';
 // Discord as the starter bot sees it. FAIL is the code a fetch fails with.
 const DISCORD = `
 const say = (what) => console.log(JSON.stringify(what));
-const message = (id) => ({ id, edit: async (m) => { say({ edited: id, text: m.embeds[0].text }); return message(id); } });
+const shown = (m) => ({ text: m.embeds.map((e) => e.text).join('\\n'), cards: m.embeds.map((e) => e.title), buttons: m.components.flatMap((r) => r.buttons) });
+const message = (id) => ({ id, edit: async (m) => { say({ edited: id, ...shown(m) }); return message(id); } });
 const channel = (at) => ({ id: at, isSendable: () => true, name: 'status' + at, messages: { fetch: async (id) => { if (process.env.FAIL) throw Object.assign(new DiscordAPIError('no'), { code: Number(process.env.FAIL) }); return message(id); } },
-  send: async (m) => { say(typeof m === 'string' ? { alert: m, at } : { posted: m.embeds[0].text, at }); return message('new' + at); } });
+  send: async (m) => { say(typeof m === 'string' ? { alert: m, at } : { posted: true, at, ...shown(m) }); return message('new' + at); } });
 export class DiscordAPIError extends Error {}
 export class Client { channels = { fetch: async (id) => { if (id === 'closed') throw new Error('Missing Access'); return channel(id); } }; async login() {} isReady() { return true; } async destroy() {} }
-export class EmbedBuilder { setTitle() { return this; } setDescription(t) { this.text = t; return this; } setFooter() { return this; } setTimestamp() { return this; } }
+const same = (...names) => Object.fromEntries(names.map((n) => [n, function () { return this; }]));
+export class EmbedBuilder { text = ''; setTitle(t) { this.title = t; return this; } setDescription(t) { this.text = t; return this; } }
+Object.assign(EmbedBuilder.prototype, same('setColor', 'setAuthor', 'setURL', 'setThumbnail', 'setImage', 'addFields', 'setFooter', 'setTimestamp'));
+export class ButtonBuilder { setLabel(t) { this.label = t; return this; } setURL(u) { this.url = u; return this; } toJSON() { return this.label + ' ' + this.url; } }
+Object.assign(ButtonBuilder.prototype, same('setStyle', 'setEmoji'));
+export class ActionRowBuilder { addComponents(b) { this.buttons = b; return this; } }
+export const ButtonStyle = {};
 export const Events = {}, GatewayIntentBits = {}, RESTJSONErrorCodes = { UnknownMessage: 10008 };
 export const escapeMarkdown = (t) => t;
 `;
@@ -24,7 +31,7 @@ export const escapeMarkdown = (t) => t;
 async function bot(t: TestContext, onSubscribe: (ws: Socket) => void, env: Record<string, string> = {}, setup: { servers?: { id: string; label?: string; name: string }[]; channels?: string } = {}) {
   const http = createServer((_, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ servers: (setup.servers ?? [{ id: 's', name: 'S' }]).map((s) => ({ label: null, status: 'online', players: { current: 1, max: 10 }, map: null, url: 'https://x', join: { url: 'https://x?launch=1', launchUrl: null, address: null }, lastCheckedAt: null, ...s })), nextCursor: null }));
+    res.end(JSON.stringify({ servers: (setup.servers ?? [{ id: 's', name: 'S' }]).map((s) => ({ label: null, status: 'online', players: { current: 1, max: 10 }, map: null, mode: null, password: null, country: null, game: null, imageUrl: null, lastOnlineAt: null, chartUrl: 'https://x/c.png', url: 'https://x', join: { url: 'https://x?launch=1', launchUrl: null, address: null }, lastCheckedAt: null, ...s })), nextCursor: null }));
   });
   const wss = new WebSocketServer({ server: http });
   wss.on('connection', (ws) => ws.once('message', () => onSubscribe(ws)));
@@ -71,7 +78,7 @@ test('the starter bot keeps its board, says when things happened, and stops on C
     ws.send(JSON.stringify({ type: 'event', event: { id: 'evt_0000000000002', type: 'server.offline', occurredAt: at, recordedAt: at, projectId: 'p', server: { id: 's', label: null, name: 'S' }, data: { reason: 'unreachable' } } }));
   });
   await b.says(/"edited":"old"/);
-  assert.match(b.out(), /\[Join\]\(https:\/\/x\?launch=1\)/);
+  assert.match(b.out(), /"buttons":\["Join https:\/\/x\?launch=1"\]/);
   await b.says(new RegExp(`went offline <t:${Date.parse(at) / 1000}:R>`));
   assert.doesNotMatch(b.out(), /"posted"/);
   await b.says(/Watching 1 servers in #status1/);
@@ -113,7 +120,7 @@ test('the starter bot gives servers the channels in channels.json, and the rest 
   await b.says(/"at":"3"/);
   await b.says(/"edited":"old"/);
   const said = lines(b.out());
-  const board = (is: (l: Record<string, string>) => boolean) => { const l = said.find(is)!; return [...(l.text ?? l.posted).matchAll(/\[(.+?)\]/g)].map((m) => m[1]).filter((n) => n !== 'Join'); };
+  const board = (is: (l: Record<string, string>) => boolean) => said.find(is)!.cards;
   assert.deepEqual(board((l) => l.edited === 'old'), ['C']);
   assert.deepEqual(board((l) => !!l.posted && l.at === '2'), ['EU 1', 'US 1']);
   assert.deepEqual(board((l) => !!l.posted && l.at === '3'), ['US 1']);

@@ -1,0 +1,45 @@
+[package]
+name = "enum-gg"
+version = "0.6.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Live game server events, status and player lists from Enum, for your own Discord bot, dashboard or script."
+license = "MIT"
+homepage = "https://enum.gg/docs/developers"
+repository = "https://github.com/enum-gg/sdk"
+documentation = "https://docs.rs/enum-gg"
+keywords = ["discord", "gameserver", "minecraft", "fivem", "rust-game"]
+categories = ["api-bindings", "games", "web-programming::websocket"]
+exclude = ["/examples"]
+
+[lib]
+name = "enum_gg"
+
+[dependencies]
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["now", "serde", "std"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+# 0.12 is what serenity uses, so a Discord bot does not get a second HTTP client.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-manual-roots-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+url = "2"
+webpki-roots = "1"
+
+[dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+tokio = { version = "1", features = ["rt-multi-thread", "signal", "test-util"] }
+
+[lints.rust]
+missing_docs = "deny"
+unsafe_code = "forbid"
+
+[lints.clippy]
+expect_used = "deny"
+indexing_slicing = "deny"
+panic = "deny"
+unwrap_used = "deny"

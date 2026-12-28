@@ -1,0 +1,62 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "enum-gg"
+description = "Live game server events and status for your own Discord bot, dashboard or script. Typed, for asyncio."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dynamic = ["version"]
+# discord.py already installs aiohttp, and it does both REST and WebSocket.
+dependencies = ["aiohttp>=3.9,<4"]
+keywords = ["game server", "server status", "discord bot", "status bot", "a2s", "rust", "minecraft", "fivem", "webhooks"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Framework :: AsyncIO",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Typing :: Typed",
+]
+
+[project.urls]
+Homepage = "https://enum.gg/docs/developers"
+Source = "https://github.com/enum-gg/sdk"
+
+[dependency-groups]
+dev = ["build", "mypy>=1.13", "pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.9"]
+
+[tool.hatch.version]
+path = "src/enum_gg/_client.py"
+pattern = 'VERSION = "(?P<version>[^"]+)"'
+
+# Named one by one, so that nothing lying about in the folder gets published.
+[tool.hatch.build.targets.sdist]
+only-include = ["src/enum_gg", "README.md", "LICENSE", "pyproject.toml"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/enum_gg"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+filterwarnings = ["error"]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+mypy_path = "src"
+
+[tool.ruff]
+line-length = 110
+
+[tool.ruff.lint]
+select = ["ASYNC", "B", "E", "F", "I", "PGH", "RUF", "SIM", "UP", "W"]

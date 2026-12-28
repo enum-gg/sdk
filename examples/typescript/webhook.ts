@@ -4,6 +4,7 @@ import { verifyWebhook, type ServerEvent } from '@enum-gg/sdk';
 
 const secret = process.env.ENUM_WEBHOOK_SECRET;
 if (!secret) throw new Error('Set ENUM_WEBHOOK_SECRET first');
+const port = process.env.PORT ?? 3000;
 const MAX_BODY = 1 << 20; // anybody can send to this address
 const seen = new Set<string>(); // ids we have handled: the same event can come twice
 const nameOf = ({ label, name, id }: ServerEvent['server']) => label ?? name ?? id;
@@ -31,7 +32,8 @@ createServer(async (req, res) => {
   res.writeHead(204).end();
   if (seen.has(event.id)) return;
   seen.add(event.id);
+  if (event.type === 'webhook.test') console.log('The test event arrived. It works.');
   if (event.type === 'server.offline' && event.data.reason !== 'sleeping') {
     console.log(nameOf(event.server), 'went offline');
   }
-}).listen(process.env.PORT ?? 3000);
+}).listen(port, () => console.log(`Waiting for events on port ${port}, at /enum`));

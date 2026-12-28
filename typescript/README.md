@@ -12,8 +12,8 @@ Typed, no dependencies. Needs Node.js 22.4 or newer (or Bun). It is an ES module
 CommonJS project, load it with `await import('@enum-gg/sdk')`.
 
 ```sh
-curl -O https://enum.gg/sdk/enum-gg-sdk-0.4.0.tgz
-npm install ./enum-gg-sdk-0.4.0.tgz
+curl -O https://enum.gg/sdk/enum-gg-sdk-0.6.0.tgz
+npm install ./enum-gg-sdk-0.6.0.tgz
 ```
 
 It is not in the npm registry yet, so install it from that file, and keep the file
@@ -53,8 +53,11 @@ console.log('Connected. Waiting for something to change.');
 | `server.version_changed` | The server was updated | `previous`, `current` |
 | `server.renamed` | The server changed its name | `previous`, `current` |
 | `server.players_changed` | The number of players changed | `previousPlayers`, `players` |
+| `server.players_joined` | Somebody joined | `names`, `count`, `players` |
+| `server.players_left` | Somebody left | `names`, `count`, `players` |
+| `server.scoreboard_changed` | A score, ping or team changed | `rows`, `players` |
 
-Player counts are live only: they are not sent again after your bot was away. The
+The four about players are live only: they are not sent again after your bot was away. The
 number is what the game reports, and some games count bots.
 
 ## Show the current state without asking for it
@@ -79,10 +82,64 @@ console.log(`Watching ${stream.servers.size} servers.`);
 
 The key must be allowed to receive events and read servers.
 
+## Who is on
+
+Add `players: true` and the stream also keeps `stream.players`: the names of who is on
+each server. They are read once and then changed by events, so there is nothing to poll.
+
+```js
+const stream = api.stream({ track: true, players: true });
+
+stream.on('server.players_joined', ({ server, data }) => {
+  console.log(data.names, 'joined.', stream.players.get(server.id)?.count, 'on now');
+});
+
+await stream.connect();
+for (const [id, list] of stream.players) {
+  console.log(id, list.state, list.players.map((p) => p.name));
+}
+```
+
+`state` says why a list has no names: `empty`, `count_only` (the game does not send them),
+`hidden`, `offline` or `unknown`. `data.names` is null when more than 20 players moved at
+once, and `stream.players` is right even then. Players choose their names, so escape them
+and turn mentions off before they go in a Discord message. For a single look, use
+`await api.servers.players(id)`.
+
+For scores, pings and teams, add `scores: true`. Ask the server whether it has them, so
+you need no list of games:
+
+```js
+const stream = api.stream({ track: true, players: true, scores: true });
+
+stream.on('server.scoreboard_changed', ({ server }) => {
+  const { players } = stream.players.get(server.id);
+  if (stream.servers.get(server.id).capabilities.includes('player_score')) drawScoreboard(players);
+  else drawNames(players);
+});
+```
+
+null means the game does not say, and never 0.
+
+## A player chart for Discord
+
+`chartUrl` gives the address of a picture of the last 24 hours. Enum draws and hosts it,
+and it needs no key.
+
+```js
+import { chartUrl } from '@enum-gg/sdk';
+
+const image = { url: chartUrl(server, { size: 'large', color: '57f287', version: event.id }) };
+await message.edit({ embeds: [{ title: 'Players today', image }] });
+```
+
+Discord keeps a picture for as long as its address is the same. `version` changes the
+address. Left out, it is the current minute.
+
 ## What the stream does for you
 
 - **Reconnects** by itself, and notices a connection that died without a word.
-- **Catches up.** With a `cursor`, events except player counts from the last 7 days that your bot missed
+- **Catches up.** With a `cursor`, events except the ones about players from the last 7 days that your bot missed
   while it was off arrive first, in order.
 - **Loses nothing.** Handlers run one at a time and the cursor moves only after
   yours has finished. If your bot crashes in the middle, that one event comes again,
