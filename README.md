@@ -5,14 +5,15 @@ Enum checks your servers about every 30 seconds and tells your code when one goe
 offline, comes back, changes map or gets a player. Works with Rust, Counter-Strike 2,
 Minecraft, FiveM, Palworld, ARK and many more. The API is free.
 
-| Folder | What is in it |
-|---|---|
-| [`examples/starter-bot`](examples/starter-bot) | A finished Discord bot in TypeScript, Python, Go and Rust. Start here. |
-| [`examples`](examples) | One small task per file, in the same four languages |
-| [`typescript`](typescript) | The TypeScript SDK, `@enum-gg/sdk` |
+| Language | Finished Discord bot | Small examples | SDK |
+|---|---|---|---|
+| TypeScript | [Bot](examples/starter-bot/typescript) | [Examples](examples/typescript) | [`@enum-gg/sdk`](typescript) |
+| Go | [Bot](examples/starter-bot/go) | [Examples](examples/go) | None yet. Copy the connection code from [`enum.go`](examples/starter-bot/go/enum.go) |
+| Rust | [Bot](examples/starter-bot/rust) | [Examples](examples/rust/src/bin) | None yet. Copy the connection code from [`main.rs`](examples/starter-bot/rust/src/main.rs) |
+| Python | [Bot](examples/starter-bot/python) | [Examples](examples/python) | None yet. Copy the connection code from [`bot.py`](examples/starter-bot/python/bot.py) |
 
 1. Make a project and a key at [enum.gg/console/developers](https://enum.gg/console/developers).
-2. Copy the starter bot in your language and follow its README.
+2. Copy the bot in your language and follow its README.
 
 Using an AI assistant? Point it at [enum.gg/docs/developers.md](https://enum.gg/docs/developers.md).
 
