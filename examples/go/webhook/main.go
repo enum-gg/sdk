@@ -3,57 +3,28 @@ package main
 
 import (
 	"cmp"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/json"
 	"io"
 	"log"
 	"net/http"
 	"os"
-	"strconv"
-	"strings"
 	"sync"
-	"time"
+
+	enum "github.com/enum-gg/sdk/go"
 )
-
-// signed checks a request against the signing secret, which starts with whsec_.
-func signed(secret string, h http.Header, body []byte) bool {
-	key, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(secret, "whsec_"))
-	sent, err2 := strconv.ParseInt(h.Get("webhook-timestamp"), 10, 64)
-	if err != nil || err2 != nil || len(key) == 0 || time.Since(time.Unix(sent, 0)).Abs() > 5*time.Minute {
-		return false // an old request may be a copy of a real one
-	}
-	mac := hmac.New(sha256.New, key)
-	io.WriteString(mac, h.Get("webhook-id")+"."+h.Get("webhook-timestamp")+".")
-	mac.Write(body)
-	want := "v1," + base64.StdEncoding.EncodeToString(mac.Sum(nil))
-	// Two signatures for a day after you replace the secret.
-	for _, got := range strings.Fields(h.Get("webhook-signature")) {
-		if hmac.Equal([]byte(got), []byte(want)) {
-			return true
-		}
-	}
-	return false
-}
-
-type Event struct {
-	ID, Type string
-	Server   struct{ ID, Label, Name *string }
-	Data     struct{ Reason string }
-}
 
 var seen sync.Map // ids we have handled: the same event can come twice
 
-func handle(event Event) {
+func handle(event enum.Event) {
 	if _, again := seen.LoadOrStore(event.ID, true); again {
 		return
 	}
-	if event.Type == "webhook.test" {
+	switch data := event.Data.(type) {
+	case enum.WebhookTest:
 		log.Println("The test event arrived. It works.")
-	}
-	if s := event.Server; event.Type == "server.offline" && event.Data.Reason != "sleeping" {
-		log.Println(*cmp.Or(s.Label, s.Name, s.ID), "went offline")
+	case enum.Offline:
+		if data.Reason != enum.ReasonSleeping { // its host stopped it, not an outage
+			log.Println(cmp.Or(event.Server.Label, event.Server.Name, event.Server.ID), "went offline")
+		}
 	}
 }
 
@@ -63,14 +34,17 @@ func main() {
 		log.Fatal("Set ENUM_WEBHOOK_SECRET first")
 	}
 	http.HandleFunc("POST /enum", func(w http.ResponseWriter, r *http.Request) {
+		// The signature covers the exact bytes, so read them before any JSON parsing.
+		// Anybody can send to this address, so not more than 1 MB.
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
-		if err != nil || !signed(secret, r.Header, body) {
-			http.Error(w, "bad signature", http.StatusBadRequest)
+		if err != nil {
+			http.Error(w, "could not read the body", http.StatusBadRequest)
 			return
 		}
-		var event Event
-		if err := json.Unmarshal(body, &event); err != nil {
-			http.Error(w, "bad event", http.StatusBadRequest)
+		event, err := enum.VerifyWebhook(secret, r.Header, body)
+		if err != nil {
+			log.Println(err)
+			http.Error(w, "not from Enum", http.StatusBadRequest)
 			return
 		}
 		// Go answers when this function returns, so the work goes on beside it.

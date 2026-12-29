@@ -2,89 +2,70 @@
 date. Enum draws the picture and hosts it."""
 
 import asyncio
-import json
 import os
 import time
+from collections.abc import Mapping
 
-import aiohttp
+import aiohttp  # comes with enum-gg
+from enum_gg import EnumClient, PlayersEvent, Server, chart_url
 
-API = os.environ.get("ENUM_URL", "https://api.enum.gg")
-KEY = {"Authorization": f"Bearer {os.environ['ENUM_KEY']}"}
-WEBHOOK = os.environ.get("DISCORD_WEBHOOK")
+api = EnumClient()
+stream = api.stream(track=True)
+webhook = os.environ.get("DISCORD_WEBHOOK")
+posted: dict[str, str] = {}  # server id -> its Discord message
+edited: dict[str, float] = {}  # server id -> when we last changed that message
 
-servers = {}
-posted = {}  # server id -> its Discord message, and when we last changed it
 
-
-def name_of(server):
-    return server["label"] or server["name"] or server["id"]
+def name_of(server: Server) -> str:
+    return server.label or server.name or server.id
 
 
 # The address works without your key, so Discord can load it. Discord keeps a picture
-# for as long as its address stays the same, so each new chart needs a new v. The id
-# of an event is one.
-def chart(server, version):
-    return f"{server['chartUrl']}?size=medium&background=dark&color=57f287&hours=24&v={version}"
+# for as long as its address stays the same, so each new chart needs a new version.
+# The id of an event is one.
+def chart(server: Server, version: str | None = None) -> str:
+    return chart_url(server, size="medium", background="dark", color="57f287", hours=24, version=version)
 
 
-async def send(http, method, url, server, version):
+async def send(method: str, url: str, server: Server, version: str | None = None) -> str:
     embed = {"title": name_of(server), "image": {"url": chart(server, version)}}
     body = {"embeds": [embed], "allowed_mentions": {"parse": []}}
     while True:
-        async with http.request(method, url, json=body) as answer:
+        async with aiohttp.request(method, url, json=body) as answer:
+            if answer.ok:
+                message: dict[str, str] = await answer.json()
+                return message["id"]
             if answer.status != 429:
-                answer.raise_for_status()
-                return await answer.json()
+                raise RuntimeError(f"Discord refused the message: {answer.status}")
             # Too many messages at once. Discord says how long to wait.
             await asyncio.sleep(float(answer.headers.get("Retry-After", 1)))
 
 
-async def post_all(http):
-    # One message for each server. Without a webhook you get the addresses, to open in
-    # a browser. A project has at most 50 servers, so one page has them all.
-    async with http.get(API + "/v1/servers", headers=KEY) as answer:
-        answer.raise_for_status()
-        page = await answer.json()
-    now = int(time.time())
-    for server in page["servers"]:
-        if not WEBHOOK:
-            print(f"{name_of(server)}: {chart(server, now)}")
-            continue
-        message = await send(http, "POST", WEBHOOK + "?wait=true", server, now)
-        servers[server["id"]] = server
-        posted[server["id"]] = {"message": message["id"], "at": 0}
-        print(f"Posted the chart of {name_of(server)}", flush=True)
+# One message for each server, also for one you add later. Without a webhook you get
+# the addresses, to open in a browser.
+@stream.on("servers")
+async def post(servers: Mapping[str, Server]) -> None:
+    for id, server in servers.items():
+        if not webhook:
+            print(f"{name_of(server)}: {chart(server)}")
+        elif id not in posted:
+            posted[id] = await send("POST", f"{webhook}?wait=true", server)
+            print(f"Posted the chart of {name_of(server)}", flush=True)
+    if not webhook:
+        await stream.close()
 
 
-async def update(http, event):
-    # Editing the message is enough for Discord to load the new picture. Once a minute
-    # is plenty for a chart, and keeps you far from Discord's limits.
-    id = event["server"]["id"]
-    last = posted.get(id)
-    if not last or time.time() - last["at"] < 60:
+# Editing the message is enough for Discord to load the new picture. Once a minute is
+# plenty for a chart, and keeps you far from Discord's limits.
+@stream.on("server.players_changed")
+async def update(event: PlayersEvent) -> None:
+    id = event.server.id
+    server = stream.servers.get(id)
+    if not server or id not in posted or time.time() - edited.get(id, 0) < 60:
         return
-    last["at"] = time.time()
-    await send(http, "PATCH", f"{WEBHOOK}/messages/{last['message']}", servers[id], event["id"])
-    print(f"{event['data']['players']} players now, new chart for {name_of(servers[id])}", flush=True)
+    edited[id] = time.time()
+    await send("PATCH", f"{webhook}/messages/{posted[id]}", server, event.id)
+    print(f"{event.data.players} players now, new chart for {name_of(server)}", flush=True)
 
 
-async def main():
-    async with aiohttp.ClientSession() as http:
-        # The heartbeat notices a connection that died without a word. "Catch up after a
-        # restart" shows how to connect again.
-        async with http.ws_connect(API + "/v1/stream", headers=KEY, heartbeat=30) as ws:
-            await ws.send_json({"type": "subscribe", "events": ["server.players_changed"]})
-            async for raw in ws:
-                message = json.loads(raw.data)
-                match message["type"]:
-                    case "subscribed":
-                        await post_all(http)
-                        if not WEBHOOK:
-                            return
-                    case "event":
-                        await update(http, message["event"])
-                    case "error":
-                        raise SystemExit(message["message"])
-
-
-asyncio.run(main())
+asyncio.run(stream.run())

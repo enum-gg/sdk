@@ -11,10 +11,10 @@ more. The API is free.
 For Tokio. Uses rustls with aws-lc-rs, so there is no OpenSSL to install. Needs Rust 1.88
 or newer.
 
-<!-- after the first release -->
+It is not on crates.io yet, so do not install it by name. This gets it from here:
 
 ```sh
-cargo add enum-gg
+cargo add enum-gg --git https://github.com/enum-gg/sdk --tag go/v0.7.0
 cargo add tokio --features macros,rt-multi-thread
 ```
 

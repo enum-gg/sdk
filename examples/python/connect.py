@@ -1,43 +1,28 @@
 """Prints a line every time something happens on one of your game servers."""
 
 import asyncio
-import json
-import os
-import sys
 
-import websockets
+from enum_gg import EnumClient, Event
 
-API = os.environ.get("ENUM_URL", "https://api.enum.gg")
-KEY = os.environ.get("ENUM_KEY") or sys.exit("Set ENUM_KEY first")
-
-
-async def main():
-    # A key belongs to one project, so there is no project id to fill in.
-    async with websockets.connect(
-        API.replace("http", "ws", 1) + "/v1/stream",
-        additional_headers={"Authorization": f"Bearer {KEY}"},
-    ) as ws:
-        # Nothing arrives before you subscribe. This asks for every event of
-        # every server in the project.
-        await ws.send(json.dumps({"type": "subscribe"}))
-
-        # From here on Enum sends a message whenever something changes. This loop
-        # ends when the connection drops: "Catch up after a restart" stays on.
-        async for raw in ws:
-            message = json.loads(raw)
-            match message["type"]:
-                case "subscribed":
-                    print("Connected. Waiting for something to change.", flush=True)
-                case "event":
-                    event = message["event"]
-                    server = event["server"]
-                    name = server["label"] or server["name"] or server["id"]
-                    print(f"{event['type']}: {name}", flush=True)
-                case "error":
-                    raise SystemExit(message["message"])
+# Reads your API key from ENUM_KEY. A key belongs to one project, so there is no
+# project id to fill in.
+api = EnumClient()
+stream = api.stream()
 
 
-try:
-    asyncio.run(main())
-except websockets.InvalidStatus as err:
-    sys.exit(f"Enum answered {err.response.status_code}. Check ENUM_KEY.")
+@stream.on("connected")
+def connected() -> None:
+    print("Connected. Waiting for something to change.", flush=True)
+
+
+# "event" is every event. To get one kind only, write its type here, such as
+# "server.offline".
+@stream.on("event")
+def happened(event: Event) -> None:
+    server = event.server
+    print(f"{event.type}: {server.label or server.name or server.id}", flush=True)
+
+
+# From here on Enum calls the code above. If the connection drops, the SDK
+# connects again by itself.
+asyncio.run(stream.run())

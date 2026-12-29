@@ -7,171 +7,128 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
-	"net/url"
 	"os"
 	"strconv"
 	"time"
 
-	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
+	enum "github.com/enum-gg/sdk/go"
 )
 
 var (
-	api     = cmp.Or(os.Getenv("ENUM_URL"), "https://api.enum.gg")
-	key     = "Bearer " + os.Getenv("ENUM_KEY")
 	webhook = os.Getenv("DISCORD_WEBHOOK")
-	client  = &http.Client{Timeout: 30 * time.Second}
+	discord = http.Client{Timeout: 30 * time.Second}
 )
 
-type Server struct {
-	ID          string
-	Label, Name *string
-	ChartURL    string
-}
-
-func (s Server) name() string { return *cmp.Or(s.Label, s.Name, &s.ID) }
+func nameOf(server enum.Server) string { return cmp.Or(server.Label, server.Name, server.ID) }
 
 // The address works without your key, so Discord can load it. Discord keeps a picture
-// for as long as its address stays the same, so each new chart needs a new v. The id
-// of an event is one.
-func (s Server) chart(version string) string {
-	options := url.Values{
-		"size": {"medium"}, "background": {"dark"}, "color": {"57f287"}, "hours": {"24"}, "v": {version},
-	}
-	return s.ChartURL + "?" + options.Encode()
+// for as long as its address stays the same, so each new chart needs a new version.
+// The id of an event is one. Without any it is the current minute.
+func chart(server enum.Server, version string) string {
+	return server.Chart(enum.ChartOptions{
+		Size: "medium", Background: "dark", Color: "57f287", Hours: 24, Version: version,
+	})
 }
 
-func call(method, url string, body, into any) error {
-	raw, err := json.Marshal(body)
+// Sends the chart of a server, and returns the id of the message.
+func send(method, url string, server enum.Server, version string) (string, error) {
+	image := map[string]string{"url": chart(server, version)}
+	body, _ := json.Marshal(map[string]any{
+		"embeds":           []any{map[string]any{"title": nameOf(server), "image": image}},
+		"allowed_mentions": map[string]any{"parse": []string{}},
+	})
+	req, err := http.NewRequest(method, url, bytes.NewReader(body))
 	if err != nil {
-		return err
-	}
-	req, err := http.NewRequest(method, url, bytes.NewReader(raw))
-	if err != nil {
-		return err
+		return "", errors.New("DISCORD_WEBHOOK is not a web address")
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if body == nil { // a call to Enum. Never send Discord your key.
-		req.Header.Set("Authorization", key)
-	}
-	res, err := client.Do(req)
+	res, err := discord.Do(req)
 	if err != nil {
-		return err
+		return "", errors.Unwrap(err) // the whole error has the address in it, a secret
 	}
 	defer res.Body.Close()
 	if res.StatusCode == http.StatusTooManyRequests {
 		// Too many messages at once. Discord says how long to wait.
 		seconds, _ := strconv.ParseFloat(res.Header.Get("Retry-After"), 64)
-		time.Sleep(time.Duration(max(seconds, 1) * float64(time.Second)))
-		return call(method, url, body, into)
+		time.Sleep(time.Duration(cmp.Or(seconds, 1) * float64(time.Second)))
+		return send(method, url, server, version)
 	}
 	if res.StatusCode >= 300 {
-		return fmt.Errorf("%s: %s", req.URL.Host, res.Status)
+		return "", fmt.Errorf("Discord refused the message: %s", res.Status)
 	}
-	return json.NewDecoder(res.Body).Decode(into)
+	var message struct{ ID string }
+	err = json.NewDecoder(res.Body).Decode(&message)
+	return message.ID, err
 }
 
-func embed(server Server, version string) any {
-	image := map[string]string{"url": server.chart(version)}
-	return map[string]any{
-		"embeds":           []any{map[string]any{"title": server.name(), "image": image}},
-		"allowed_mentions": map[string]any{"parse": []string{}},
-	}
-}
+var (
+	messages = map[string]string{}    // the message of each server, by server id
+	changed  = map[string]time.Time{} // when it last got a new chart
+)
 
-// A Posted is the message of one server.
-type Posted struct {
-	Server  Server
-	Message string
-	Changed time.Time
-}
-
-var posted = map[string]*Posted{}
-
-func postAll() error {
-	// One message for each server. Without a webhook you get the addresses, to open in
-	// a browser. A project has at most 50 servers, so one page has them all.
-	var page struct{ Servers []Server }
-	if err := call("GET", api+"/v1/servers", nil, &page); err != nil {
-		return err
-	}
-	now := fmt.Sprint(time.Now().Unix())
-	for _, server := range page.Servers {
-		if webhook == "" {
-			fmt.Printf("%s: %s\n", server.name(), server.chart(now))
+// One message for each server. The SDK hands over the list when it connects, and every
+// 10 minutes for servers you added.
+func post(servers []enum.Server) {
+	for _, server := range servers {
+		if messages[server.ID] != "" {
 			continue
 		}
-		var message struct{ ID string }
-		if err := call("POST", webhook+"?wait=true", embed(server, now), &message); err != nil {
-			return err
+		id, err := send("POST", webhook+"?wait=true", server, "")
+		if err != nil {
+			log.Println(err) // it is tried again with the next list
+			continue
 		}
-		posted[server.ID] = &Posted{Server: server, Message: message.ID}
-		fmt.Println("Posted the chart of", server.name())
+		messages[server.ID] = id
+		fmt.Println("Posted the chart of", nameOf(server))
 	}
-	return nil
 }
 
-type Event struct {
-	ID     string
-	Server struct{ ID string }
-	Data   struct{ Players int }
-}
-
-func update(event Event) error {
-	// Editing the message is enough for Discord to load the new picture. Once a minute
-	// is plenty for a chart, and keeps you far from Discord's limits.
-	last, ok := posted[event.Server.ID]
-	if !ok || time.Since(last.Changed) < time.Minute {
-		return nil
+// Editing the message is enough for Discord to load the new picture. Once a minute is
+// plenty for a chart, and keeps you far from Discord's limits.
+func update(server enum.Server, version string, players int) {
+	id := messages[server.ID]
+	if id == "" || time.Since(changed[server.ID]) < time.Minute {
+		return
 	}
-	last.Changed = time.Now()
-	var message struct{ ID string }
-	if err := call("PATCH", webhook+"/messages/"+last.Message, embed(last.Server, event.ID), &message); err != nil {
-		return err
+	changed[server.ID] = time.Now()
+	if _, err := send("PATCH", webhook+"/messages/"+id, server, version); err != nil {
+		log.Println(err)
+		return
 	}
-	fmt.Printf("%d players now, new chart for %s\n", event.Data.Players, last.Server.name())
-	return nil
+	fmt.Printf("%d players now, new chart for %s\n", players, nameOf(server))
 }
 
 func main() {
 	ctx := context.Background()
-	conn, _, err := websocket.Dial(ctx, api+"/v1/stream", &websocket.DialOptions{
-		HTTPHeader: http.Header{"Authorization": {key}},
-	})
+	client, err := enum.NewClient(enum.Options{})
 	if err != nil {
 		log.Fatal(err)
 	}
-	subscribe := map[string]any{"type": "subscribe", "events": []string{"server.players_changed"}}
-	if err := wsjson.Write(ctx, conn, subscribe); err != nil {
-		log.Fatal(err)
-	}
-
-	// This ends when the connection drops. "Catch up after a restart" shows how to
-	// connect again, and how to notice one that died without a word.
-	for {
-		var message struct {
-			Type, Message string
-			Event         Event
-		}
-		if err := wsjson.Read(ctx, conn, &message); err != nil {
-			log.Fatal(err)
-		}
-		switch message.Type {
-		case "subscribed":
-			err = postAll()
-		case "event":
-			err = update(message.Event)
-		case "error":
-			log.Fatal(message.Message)
-		}
+	// Without a webhook you get the addresses, to open in a browser.
+	if webhook == "" {
+		servers, err := client.Servers(ctx)
 		if err != nil {
 			log.Fatal(err)
 		}
-		if webhook == "" {
-			return
+		for _, server := range servers {
+			fmt.Printf("%s: %s\n", nameOf(server), chart(server, ""))
+		}
+		return
+	}
+
+	// With Track, a server you get from the stream is always up to date.
+	stream := client.Stream(enum.StreamOptions{Track: enum.TrackServers, OnServers: post})
+	for event, err := range stream.Events(ctx) {
+		if err != nil {
+			log.Fatal(err)
+		}
+		server, ok := stream.Server(event.Server.ID)
+		if data, moved := event.Data.(enum.PlayersChanged); ok && moved {
+			update(server, event.ID, data.Players)
 		}
 	}
 }

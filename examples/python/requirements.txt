@@ -1,2 +1,1 @@
-websockets==17.4
-aiohttp==3.14.5
+enum-gg @ https://github.com/enum-gg/sdk/archive/refs/tags/go/v0.7.0.zip#subdirectory=python

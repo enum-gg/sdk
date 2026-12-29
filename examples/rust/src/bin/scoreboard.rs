@@ -1,202 +1,61 @@
-//! A live scoreboard, for every server that sends scores. The server says whether it
-//! does, so there is no list of games here.
-use std::{
-    cmp::Reverse,
-    collections::HashMap,
-    env,
-    error::Error,
-    time::{Duration, Instant},
-};
+//! A live scoreboard, for every server that sends scores. The server says whether
+//! it does, so there is no list of games here.
+use std::cmp::Reverse;
 
-use futures_util::{SinkExt, StreamExt};
-use reqwest::Client;
-use serde::{Deserialize, de::DeserializeOwned};
-use serde_json::json;
-use tokio::time::timeout;
-use tokio_tungstenite::{
-    connect_async,
-    tungstenite::{Message, client::IntoClientRequest},
-};
+use enum_gg::{Capability, Client, Error, EventData, Player, PlayerList, Server, Track, Update};
 
-#[derive(Deserialize)]
-struct Server {
-    id: String,
-    label: Option<String>,
-    name: Option<String>,
-    capabilities: Vec<String>,
-}
-
-#[derive(Deserialize)]
-struct Page {
-    servers: Vec<Server>,
-}
-
-/// A score is what the game calls it: kills in one, points in another. None means it
-/// did not say, which is not 0.
-#[derive(Deserialize)]
-struct Player {
-    name: String,
-    score: Option<i64>,
-    bot: Option<bool>,
-}
-
-#[derive(Deserialize)]
-struct List {
-    players: Vec<Player>,
-}
-
-#[derive(Deserialize)]
-struct Id {
-    id: String,
-}
-
-/// `rows` is None when there are too many players for one message.
-#[derive(Deserialize)]
-struct Data {
-    rows: Option<Vec<Player>>,
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-enum Incoming {
-    Subscribed,
-    Event {
-        event: Event,
-    },
-    Error {
-        message: String,
-    },
-    #[serde(other)]
-    Unknown,
-}
-
-#[derive(Deserialize)]
-struct Event {
-    server: Id,
-    data: Data,
-}
-
-impl Server {
-    fn name(&self) -> &str {
-        let name = self.label.as_ref().or(self.name.as_ref());
-        name.unwrap_or(&self.id)
-    }
-
-    // capabilities is what this server can give, also while it is off or empty.
-    fn has_scores(&self) -> bool {
-        self.capabilities.iter().any(|c| c == "player_score")
+// A score is what the game calls it: kills in one, points in another. None means it
+// did not say, which is not 0.
+fn row(player: &Player) -> String {
+    match player.score {
+        Some(score) => format!("{} {score}", player.name),
+        None => player.name.clone(),
     }
 }
 
 // The five best, without bots. Players choose their names: before you put one in a
 // Discord message, escape it and turn mentions off.
-fn show(server: &Server, mut players: Vec<Player>) -> String {
-    players.retain(|p| p.bot != Some(true));
-    players.sort_by_key(|p| Reverse(p.score.unwrap_or(0)));
-    players.truncate(5);
-    let rows = players.into_iter().map(|p| match p.score {
-        Some(score) => format!("{} {score}", p.name),
-        None => p.name,
-    });
-    format!("{}: {}", server.name(), rows.collect::<Vec<_>>().join(", "))
-}
-
-struct State {
-    http: Client,
-    api: String,
-    key: String,
-    servers: HashMap<String, Server>,
-    // When a list that was too long to send was last read.
-    read_at: HashMap<String, Instant>,
-}
-
-impl State {
-    async fn get<T: DeserializeOwned>(&self, path: &str) -> reqwest::Result<T> {
-        let request = self.http.get(format!("{}{path}", self.api));
-        let answer = request.bearer_auth(&self.key).send().await?;
-        answer.error_for_status()?.json().await
-    }
-
-    async fn read(&self, id: &str) -> reqwest::Result<Vec<Player>> {
-        let list: List = self.get(&format!("/v1/servers/{id}/players")).await?;
-        Ok(list.players)
-    }
-
-    // Once, after connecting. A project has at most 50 servers, so one page has them all.
-    async fn read_all(&mut self) -> reqwest::Result<()> {
-        let page: Page = self.get("/v1/servers").await?;
-        for server in page.servers {
-            if server.has_scores() {
-                println!("{}", show(&server, self.read(&server.id).await?));
-            } else {
-                println!("{}: sends no scores", server.name());
-            }
-            self.servers.insert(server.id.clone(), server);
-        }
-        Ok(())
-    }
-
-    async fn scored(&mut self, event: Event) -> reqwest::Result<()> {
-        let id = event.server.id;
-        if !self.servers.contains_key(&id) {
-            let added = self.get(&format!("/v1/servers/{id}")).await?;
-            self.servers.insert(id.clone(), added);
-        }
-        if !self.servers[&id].has_scores() {
-            return Ok(()); // a ping or a team changed
-        }
-        let rows = match event.data.rows {
-            Some(rows) => rows,
-            None => {
-                // Too many players for one message. Read the list, at most once a minute.
-                let last = self.read_at.get(&id);
-                if last.is_some_and(|at| at.elapsed() < Duration::from_secs(60)) {
-                    return Ok(());
-                }
-                self.read_at.insert(id.clone(), Instant::now());
-                self.read(&id).await?
-            }
-        };
-        println!("{}", show(&self.servers[&id], rows)); // here a bot edits its message
-        Ok(())
-    }
+fn show(server: &Server, list: Option<&PlayerList>) {
+    let everybody = list.map(|list| &list.players[..]).unwrap_or_default();
+    let mut people: Vec<_> = everybody.iter().filter(|p| p.bot != Some(true)).collect();
+    people.sort_by_key(|player| Reverse(player.score));
+    let best: Vec<_> = people.into_iter().take(5).map(row).collect();
+    println!("{}: {}", server.display_name(), best.join(", "));
 }
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn Error>> {
-    let mut state = State {
-        http: Client::builder().timeout(Duration::from_secs(30)).build()?,
-        api: env::var("ENUM_URL").unwrap_or("https://api.enum.gg".into()),
-        key: env::var("ENUM_KEY")?,
-        servers: HashMap::new(),
-        read_at: HashMap::new(),
-    };
-    let url = format!("{}/v1/stream", state.api.replacen("http", "ws", 1));
-    let mut request = url.into_client_request()?;
-    let bearer = format!("Bearer {}", state.key).parse()?;
-    request.headers_mut().insert("Authorization", bearer);
-    let (mut socket, _) = connect_async(request)
-        .await
-        .map_err(|err| err.to_string())?;
-    // Scores come only when you ask for them by name.
-    let subscribe = json!({ "type": "subscribe", "events": ["server.scoreboard_changed"] });
-    socket.send(Message::text(subscribe.to_string())).await?;
+async fn main() -> Result<(), Error> {
+    let client = Client::from_env()?; // reads ENUM_KEY
 
-    // Enum pings every 30 seconds, so a minute of silence means it is gone. The
-    // example "Catch up after a restart" shows how to connect again: read every list
-    // again when you do.
-    while let Some(message) = timeout(Duration::from_secs(60), socket.next()).await? {
-        let text = match message? {
-            Message::Text(text) => text,
-            Message::Close(Some(frame)) => return Err(frame.reason.to_string().into()),
-            _ => continue,
-        };
-        match serde_json::from_str(&text)? {
-            Incoming::Subscribed => state.read_all().await?,
-            Incoming::Event { event } => state.scored(event).await?,
-            Incoming::Error { message } => return Err(message.into()),
-            Incoming::Unknown => {}
+    // With scoreboards, stream.players() always holds the names and scores of now. It
+    // is a message per server about every 30 seconds, so only ask for it to draw scores.
+    let mut stream = client.stream().track(Track::Scoreboards).start();
+
+    loop {
+        match stream.next().await? {
+            Update::Connected => {
+                let mut servers: Vec<_> = stream.servers().values().collect();
+                servers.sort_by_key(|server| server.added_at);
+                for server in servers {
+                    // What this server can give, also while it is off or empty.
+                    if server.can(Capability::PlayerScore) {
+                        show(server, stream.players().get(&server.id));
+                    } else {
+                        println!("{}: sends no scores", server.display_name());
+                    }
+                }
+            }
+            Update::Event(event) => {
+                // Sent after a check that found a score, a ping or a team changed. Here a
+                // bot edits its message.
+                if let EventData::ScoreboardChanged(_) = event.data
+                    && let Some(server) = stream.servers().get(&event.server.id)
+                    && server.can(Capability::PlayerScore)
+                {
+                    show(server, stream.players().get(&server.id));
+                }
+            }
+            _ => {}
         }
     }
-    Err("The connection closed.".into())
 }

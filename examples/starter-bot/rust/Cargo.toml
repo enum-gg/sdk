@@ -6,13 +6,7 @@ publish = false
 
 [dependencies]
 dotenvy = "0.15"
-futures-util = "0.3"
-rand = "0.10"
-# 0.12 is the one serenity uses. With 0.13 next to it there are two TLS libraries,
-# and tokio-tungstenite cannot tell which one to take.
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
-serde = { version = "1", features = ["derive"] }
+enum-gg = { git = "https://github.com/enum-gg/sdk", tag = "go/v0.7.0", version = "0.7.0" }
 serde_json = "1"
 serenity = { version = "0.12", default-features = false, features = ["client", "gateway", "model", "rustls_backend"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
-tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }

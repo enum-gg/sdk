@@ -6,59 +6,30 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"net/http"
-	"os"
 
-	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
+	enum "github.com/enum-gg/sdk/go"
 )
 
-var api = cmp.Or(os.Getenv("ENUM_URL"), "https://api.enum.gg")
-
-type Message struct {
-	Type    string // subscribed, event or error
-	Message string // what is wrong, in an error
-	Event   struct {
-		Type   string
-		Server struct{ ID, Label, Name *string }
-	}
-}
-
 func main() {
-	ctx := context.Background()
-
-	// A key belongs to one project, so there is no project id to fill in.
-	conn, _, err := websocket.Dial(ctx, api+"/v1/stream", &websocket.DialOptions{
-		HTTPHeader: http.Header{"Authorization": {"Bearer " + os.Getenv("ENUM_KEY")}},
-	})
-	if err != nil {
-		log.Fatal("Could not connect. Check ENUM_KEY. ", err)
-	}
-
-	// Nothing arrives before you subscribe. This asks for every event of every
-	// server in the project.
-	err = wsjson.Write(ctx, conn, map[string]string{"type": "subscribe"})
+	// Reads your API key from ENUM_KEY. A key belongs to one project, so there is no
+	// project id to fill in.
+	client, err := enum.NewClient(enum.Options{})
 	if err != nil {
 		log.Fatal(err)
 	}
+	stream := client.Stream(enum.StreamOptions{
+		OnConnect: func() { fmt.Println("Connected. Waiting for something to change.") },
+	})
 
-	// From here on Enum sends a message whenever something changes. This ends when
-	// the connection drops: "Catch up after a restart" stays on.
-	for {
-		var message Message
-		if err := wsjson.Read(ctx, conn, &message); err != nil {
+	// Enum sends each event as it happens. If the connection drops, the SDK connects
+	// again by itself. You get an error only when that is of no use, such as for a
+	// wrong key.
+	for event, err := range stream.Events(context.Background()) {
+		if err != nil {
 			log.Fatal(err)
 		}
-		switch message.Type {
-		case "subscribed":
-			fmt.Println("Connected. Waiting for something to change.")
-		case "event":
-			// Label is the name you gave the server. It is nil until you do.
-			server := message.Event.Server
-			name := *cmp.Or(server.Label, server.Name, server.ID)
-			fmt.Printf("%s: %s\n", message.Event.Type, name)
-		case "error":
-			log.Fatal(message.Message)
-		}
+		// Label is the name you gave the server. It is empty until you do.
+		server := event.Server
+		fmt.Printf("%s: %s\n", event.Type, cmp.Or(server.Label, server.Name, server.ID))
 	}
 }

@@ -7,374 +7,150 @@
 //! One bot covers all your servers. To split them over channels, see "More than
 //! one channel" in README.md.
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     convert::Infallible,
-    env,
-    error::Error,
-    fs, io,
-    path::{Path, PathBuf},
-    process,
-    sync::{Arc, Mutex},
+    env, fs, io, process,
+    sync::Arc,
     time::Duration,
 };
 
-use futures_util::{SinkExt, StreamExt, future::join_all};
-use reqwest::StatusCode;
-use serde::de::DeserializeOwned;
-use serde_json::json;
-use serenity::all::{
-    Channel, ChannelId, ClientBuilder, CreateActionRow, CreateAllowedMentions, CreateEmbed,
-    CreateEmbedFooter, CreateMessage, EditMessage, GatewayError, GatewayIntents, Http, HttpBuilder,
-    MessageId, Timestamp,
+use enum_gg::{
+    Client, Event, EventData, EventStream, OfflineReason, Server, Status, Track, Update,
 };
-use tokio::{
-    sync::Notify,
-    time::{Instant, sleep, timeout},
+use serenity::{
+    all::{
+        Channel, ChannelId, ClientBuilder, CreateActionRow, CreateAllowedMentions, CreateButton,
+        CreateEmbed, CreateEmbedAuthor, CreateEmbedFooter, CreateMessage, EditMessage,
+        GatewayError, GatewayIntents, Http, HttpBuilder, MessageId, Timestamp,
+    },
+    http::StatusCode,
 };
-use tokio_tungstenite::{
-    connect_async,
-    tungstenite::{self, Message, client::IntoClientRequest},
-};
+use tokio::{sync::watch, time::sleep};
 
-mod server;
-use server::{Event, Incoming, Named, Page, Server, plain};
+type Failure = Box<dyn std::error::Error + Send + Sync>;
 
-const CURSOR_FILE: &str = "data/cursor.txt"; // the last event we handled
-
-enum Stopped {
-    /// Trying again will not help.
-    Refused(String),
-    /// Try again, after at least this long.
-    Dropped(String, Duration),
+fn name_of(server: &Server) -> &str {
+    let given = server.label.as_ref().or(server.name.as_ref());
+    given.or(server.join.address.as_ref()).unwrap_or(&server.id)
 }
 
-impl<E: Error> From<E> for Stopped {
-    fn from(err: E) -> Self {
-        dropped(err.to_string())
-    }
+/// Whether channels.json means this server.
+fn is_server(wanted: &str, server: &Server) -> bool {
+    let tidy = |name: &str| name.trim().to_lowercase();
+    let mut given = server.label.iter().chain(&server.name);
+    server.id == wanted || given.any(|name| tidy(name) == tidy(wanted))
 }
 
-fn dropped(why: String) -> Stopped {
-    Stopped::Dropped(why, Duration::ZERO)
+/// Strangers write server names, so nothing in them may format text or make links.
+fn plain(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        if r"\*_~`|<>[]()#:".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
 }
 
-/// The status message in one channel.
-struct Board {
-    channel: ChannelId,
-    name: String,
-    file: PathBuf, // which message it is, for after a restart
-    changed: Notify,
+fn clip(text: &str, most: usize) -> String {
+    text.chars().take(most).collect()
 }
 
-struct Bot {
-    api: String,
-    key: String,
-    http: reqwest::Client,
-    discord: Arc<Http>,
-    home: ChannelId,                          // CHANNEL_ID
-    groups: BTreeMap<ChannelId, Vec<String>>, // channels.json
-    boards: BTreeMap<ChannelId, Board>,       // one for each channel above
-    servers: Mutex<Vec<Server>>,              // every server as it is now
+fn boxed(text: &str) -> String {
+    format!("```{}```", clip(&text.replace('`', "'"), 60))
 }
 
-impl Bot {
-    /// Asks Enum for something. None means that it does not exist.
-    async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<Option<T>, Stopped> {
-        let request = self.http.get(format!("{}{path}", self.api));
-        let answer = request.bearer_auth(&self.key).send().await?;
-        match answer.status() {
-            StatusCode::NOT_FOUND => Ok(None),
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(Stopped::Refused(
-                "The key must be allowed to read servers".into(),
-            )),
-            status if status.is_success() => Ok(Some(answer.json().await?)),
-            status => Err(dropped(format!("Enum answered {status}"))),
-        }
-    }
+/// "DE" becomes its flag.
+fn flag(country: &str) -> String {
+    let letters = country.chars().map(|letter| 0x1f1a5 + letter as u32);
+    letters.filter_map(char::from_u32).chain([' ']).collect()
+}
 
-    async fn read_all(&self) -> Result<(), Stopped> {
-        let mut found = Vec::new();
-        let mut path = "/v1/servers".to_string();
-        while let Some(page) = self.get::<Page>(&path).await? {
-            found.extend(page.servers);
-            let Some(cursor) = page.next_cursor else {
-                break;
-            };
-            path = format!("/v1/servers?cursor={cursor}");
-        }
-        for name in self.groups.values().flatten().collect::<BTreeSet<_>>() {
-            if !found.iter().any(|server| server.who.is(name)) {
-                println!(
-                    "channels.json has \"{name}\", but no server in your project has that \
-                     name or id."
-                );
-            }
-        }
-
-        let mut servers = self.servers.lock().unwrap();
-        for server in &mut found {
-            // An event can overtake the answer. Keep whichever is newer.
-            let held = servers.iter().find(|held| held.who.id == server.who.id);
-            if let Some(held) = held.filter(|held| held.last_checked_at > server.last_checked_at) {
-                *server = held.clone();
-            }
-        }
-        *servers = found;
-        for board in self.boards.values() {
-            board.changed.notify_one();
-        }
-        Ok(())
-    }
-
-    /// No event says that you added or removed a server, so look now and then.
-    async fn read_again(&self) {
-        loop {
-            sleep(Duration::from_secs(10 * 60)).await;
-            if let Err(Stopped::Refused(why) | Stopped::Dropped(why, _)) = self.read_all().await {
-                println!("Could not read the servers: {why}");
-            }
-        }
-    }
-
-    async fn apply(&self, event: &Event) -> Result<(), Stopped> {
-        if !self.change_held(event) {
-            self.read_one(event).await?;
-        }
-        for id in self.channels_of(&event.server) {
-            self.boards[&id].changed.notify_one();
-        }
-        Ok(())
-    }
-
-    /// False when the event does not say enough, so the server must be read.
-    fn change_held(&self, event: &Event) -> bool {
-        let mut servers = self.servers.lock().unwrap();
-        let Some(server) = servers.iter_mut().find(|s| s.who.id == event.server.id) else {
-            return false;
-        };
-        if server.last_checked_at > Some(event.recorded_at) {
-            return true; // we already read something newer
-        }
-        if event.r#type == "server.online" {
-            return false;
-        }
-        server.change(event);
-        true
-    }
-
-    async fn read_one(&self, event: &Event) -> Result<(), Stopped> {
-        let id = &event.server.id;
-        let mut server: Option<Server> = None;
-        // The event can come a moment before the new state is saved, so look again if
-        // the answer is too old.
-        for wait in [0, 1, 1] {
-            sleep(Duration::from_secs(wait)).await;
-            server = self.get(&format!("/v1/servers/{id}")).await?;
-            let read = server.as_ref().and_then(|server| server.last_checked_at);
-            if read.is_none_or(|read| read >= event.occurred_at) {
-                break;
-            }
-        }
-        let mut servers = self.servers.lock().unwrap();
-        let held = servers.iter().position(|server| server.who.id == *id);
-        match (held, server) {
-            (Some(i), Some(server)) => servers[i] = server,
-            (None, Some(server)) => servers.push(server),
-            (Some(i), None) => drop(servers.remove(i)), // you removed it
-            (None, None) => {}
-        }
-        Ok(())
-    }
-
-    async fn listen(&self) -> Result<Infallible, Stopped> {
-        let url = format!("{}/v1/stream", self.api.replacen("http", "ws", 1));
-        let mut request = url.into_client_request()?;
-        let bearer = format!("Bearer {}", self.key).parse()?;
-        request.headers_mut().insert("Authorization", bearer);
-        let (mut socket, _) = connect_async(request).await.map_err(|err| match err {
-            tungstenite::Error::Http(res) => match res.status().as_u16() {
-                401 | 403 => {
-                    Stopped::Refused("Check ENUM_KEY, and that the key can receive events".into())
-                }
-                429 => Stopped::Dropped("Enum answered 429".into(), Duration::from_secs(60)),
-                status => dropped(format!("Enum answered {status}")),
-            },
-            err => err.into(),
-        })?;
-        let after = fs::read_to_string(CURSOR_FILE).ok();
-        let subscribe = json!({ "type": "subscribe", "after": after });
-        socket.send(Message::text(subscribe.to_string())).await?;
-
-        // Enum pings every 30 seconds, so a minute of silence means it is gone.
-        while let Some(message) = timeout(Duration::from_secs(60), socket.next()).await? {
-            let text = match message? {
-                Message::Text(text) => text,
-                Message::Close(Some(frame)) => {
-                    return Err(match u16::from(frame.code) {
-                        4001 => Stopped::Refused("The key was revoked or has expired".into()),
-                        1013 => Stopped::Dropped("Enum is busy".into(), Duration::from_secs(10)),
-                        _ => dropped(frame.reason.to_string()),
-                    });
-                }
-                _ => continue,
-            };
-            match serde_json::from_str(&text)? {
-                Incoming::Subscribed { cursor } | Incoming::ResyncRequired { cursor } => {
-                    self.read_all().await?;
-                    let names = self.boards.values().map(|board| format!("#{}", board.name));
-                    let names = names.collect::<Vec<_>>().join(", ");
-                    let count = self.servers.lock().unwrap().len();
-                    println!("Watching {count} servers in {names}.");
-                    save(CURSOR_FILE.as_ref(), &cursor)?;
-                }
-                Incoming::Event { event } => {
-                    self.apply(&event).await?;
-                    self.alert(&event).await;
-                    save(CURSOR_FILE.as_ref(), &event.id)?;
-                }
-                Incoming::Error { message } => return Err(Stopped::Refused(message)),
-                Incoming::Unknown => {}
-            }
-        }
-        Err(dropped("the connection closed".into()))
-    }
-
-    /// Listens until trying again will not help, and returns why.
-    async fn stay_connected(&self) -> String {
-        let mut wait = Duration::from_secs(1);
-        loop {
-            let started = Instant::now();
-            let Err(stopped) = self.listen().await;
-            let (why, least) = match stopped {
-                Stopped::Refused(why) => return why,
-                Stopped::Dropped(why, least) => (why, least),
-            };
-            println!("Disconnected, trying again: {why}");
-            if started.elapsed() > Duration::from_secs(60) {
-                wait = Duration::from_secs(1);
-            }
-            // Spread out, so everybody does not come back at once.
-            sleep(least.max(wait / 2) + (wait / 2).mul_f32(rand::random())).await;
-            wait = (wait * 2).min(Duration::from_secs(30));
-        }
-    }
-
-    /// Where a server shows. One that channels.json leaves out goes to CHANNEL_ID.
-    fn channels_of(&self, who: &Named) -> Vec<ChannelId> {
-        let shows = |names: &Vec<String>| names.iter().any(|name| who.is(name));
-        let groups = self.groups.iter().filter(|(_, names)| shows(names));
-        let ids: Vec<ChannelId> = groups.map(|(id, _)| *id).collect();
-        if ids.is_empty() { vec![self.home] } else { ids }
-    }
-
-    async fn alert(&self, event: &Event) {
-        let name = plain(event.server.name());
-        let text = match event.r#type.as_str() {
-            // A free host putting an empty server to sleep is not an outage.
-            "server.offline" if event.data["reason"] != "sleeping" => {
-                format!("🔴 **{name}** went offline")
-            }
-            "server.online" => format!("🟢 **{name}** is online"),
-            _ => return,
-        };
-        // Discord shows this as "3 minutes ago". After a restart it can be days.
-        let text = format!("{text} <t:{}:R>", event.occurred_at.unix_timestamp());
-        for channel in self.channels_of(&event.server) {
-            if let Err(err) = channel.say(&self.discord, &text).await {
-                println!("Alert not posted: {err}");
-            }
-        }
-    }
-
-    /// What the message shows: cards with buttons to join, or a list.
-    fn content(&self, channel: ChannelId) -> (Vec<CreateEmbed>, Vec<CreateActionRow>) {
-        let servers = self.servers.lock().unwrap();
-        let mine = servers
-            .iter()
-            .filter(|server| self.channels_of(&server.who).contains(&channel));
-        let mine: Vec<&Server> = mine.collect();
-        let mut embeds = Vec::new();
-        let mut buttons = Vec::new();
-        // Discord allows 10 cards in a message.
-        if (1..=10).contains(&mine.len()) {
-            let alone = mine.len() == 1;
-            embeds.extend(mine.iter().map(|server| server.card()));
-            buttons.extend(mine.iter().filter_map(|server| server.join_button(alone)));
-        } else {
-            embeds.push(list(&mine, servers.is_empty()));
-        }
-        if let Some(last) = embeds.pop() {
-            // The API is free and asks for this credit.
-            let credit = CreateEmbedFooter::new("Powered by enum.gg");
-            embeds.push(last.footer(credit).timestamp(Timestamp::now()));
-        }
-        let rows = buttons.chunks(5); // which is what Discord allows
-        let rows = rows.map(|row| CreateActionRow::Buttons(row.to_vec()));
-        (embeds, rows.collect())
-    }
-
-    /// Edits the message when something changed, at most every 10 seconds.
-    async fn keep_board(&self, board: &Board) {
-        let saved = fs::read_to_string(&board.file).ok();
-        let mut message: Option<MessageId> = saved.and_then(|id| id.trim().parse().ok());
-        loop {
-            board.changed.notified().await;
-            if message.is_none() && self.has_no_use(board) {
-                continue;
-            }
-            if let Err(err) = self.show(board, &mut message).await {
-                println!("Board in #{} not updated, trying again: {err}", board.name);
-                board.changed.notify_one();
-            }
-            // Discord limits how often a message may change. What happens meanwhile
-            // becomes one edit.
-            sleep(Duration::from_secs(10)).await;
-        }
-    }
-
-    /// Whether every server has a channel of its own, so CHANNEL_ID needs no board.
-    fn has_no_use(&self, board: &Board) -> bool {
-        let servers = self.servers.lock().unwrap();
-        let mut channels = servers
-            .iter()
-            .flat_map(|server| self.channels_of(&server.who));
-        !servers.is_empty() && !channels.any(|id| id == board.channel)
-    }
-
-    async fn show(
-        &self,
-        board: &Board,
-        message: &mut Option<MessageId>,
-    ) -> Result<(), Box<dyn Error>> {
-        let (embeds, rows) = self.content(board.channel);
-        if let Some(id) = *message {
-            let edit = EditMessage::new()
-                .embeds(embeds.clone())
-                .components(rows.clone());
-            match board.channel.edit_message(&self.discord, id, edit).await {
-                // Somebody deleted it, so post a new one.
-                Err(err) if status_of(&err) == Some(StatusCode::NOT_FOUND) => *message = None,
-                Err(err) => return Err(err.into()),
-                Ok(_) => return Ok(()),
-            }
-        }
-        let new = CreateMessage::new().embeds(embeds).components(rows);
-        let id = board.channel.send_message(&self.discord, new).await?.id;
-        *message = Some(id);
-        save(&board.file, &id.to_string())?;
-        Ok(())
+fn look(server: &Server) -> (&str, &str, u32) {
+    match server.status {
+        Status::Online => ("🟢", "Online", 0x57f287),
+        Status::Offline => ("🔴", "Offline", 0xff4d4d),
+        Status::Sleeping => ("🌙", "Sleeping", 0x99aab5),
+        _ => ("⚪", "Not checked yet", 0x99aab5),
     }
 }
 
-fn list(mine: &[&Server], none_at_all: bool) -> CreateEmbed {
-    let mut lines: Vec<String> = mine.iter().map(|server| server.line()).collect();
-    if lines.is_empty() {
-        lines.push(if none_at_all {
-            "No servers yet. Add one at https://enum.gg/console/developers".into()
-        } else {
-            "No servers in this channel.".into()
-        });
+/// A web link that starts the game. Discord takes no steam:// links.
+fn join_url(server: &Server) -> Option<&String> {
+    let online = server.status == Status::Online;
+    server.join.url.as_ref().filter(|_| online)
+}
+
+/// One server as a card. Change this to change how the bot looks.
+fn card(server: &Server) -> CreateEmbed {
+    let (mark, word, color) = look(server);
+    let game = server.game.as_ref().and_then(|game| game.name.as_deref());
+    let status = format!("{} {mark} {word}", game.unwrap_or_default());
+    let flag = server.country.as_deref().map(flag).unwrap_or_default();
+    // The last 24 hours. A new version makes Discord load a new picture.
+    let ten_minutes = Timestamp::now().unix_timestamp() / 600;
+    let chart = server.chart().color("57f287").title(false);
+    let mut card = CreateEmbed::new()
+        .color(color)
+        .author(CreateEmbedAuthor::new(status.trim()))
+        .title(flag + &clip(name_of(server), 120))
+        .url(&server.url)
+        .image(chart.version(&ten_minutes.to_string()).url());
+    if let Some(url) = &server.image_url {
+        card = card.thumbnail(url);
     }
+    if let (Some(at), false) = (server.last_online_at, server.status == Status::Online) {
+        card = card.description(format!("Last online <t:{}:R>", at.timestamp()));
+    }
+    let players = server
+        .players
+        .map(|on| format!("{} / {}", on.current, on.max));
+    let locked = (server.password == Some(true)).then(|| boxed("yes"));
+    let address = server.join.address.as_ref();
+    let fields = [
+        ("Map", server.map.as_deref().map(boxed)),
+        ("Players", players.as_deref().map(boxed)),
+        ("Mode", server.mode.as_deref().map(boxed)),
+        ("Locked", locked),
+        ("Address", address.map(|address| format!("`{address}`"))),
+    ];
+    let known = fields
+        .into_iter()
+        .filter_map(|(name, value)| Some((name, value?, true)));
+    card.fields(known)
+}
+
+fn join_button(server: &Server, alone: bool) -> Option<CreateButton> {
+    let label = match alone {
+        true => "Join".into(),
+        false => format!("Join {}", clip(name_of(server), 30)),
+    };
+    let button = CreateButton::new_link(join_url(server)?);
+    Some(button.label(label).emoji('🚀'))
+}
+
+/// A server as one line, for a channel with too many of them for cards.
+fn line(server: &Server) -> String {
+    let count = match server.players {
+        Some(on) => format!("{}/{}", on.current, on.max),
+        None => server.status.to_string(),
+    };
+    let mut line = format!("{} **{}** {count}", look(server).0, plain(name_of(server)));
+    if let Some(map) = &server.map {
+        line += &format!(" on {}", plain(map));
+    }
+    if server.password == Some(true) {
+        line += " 🔒";
+    }
+    line + &match join_url(server) {
+        Some(url) => format!(" [Join]({url})"),
+        None => format!(" [Details]({})", server.url),
+    }
+}
+
+fn list(shown: &Shown) -> CreateEmbed {
+    let mut lines: Vec<String> = shown.servers.iter().map(line).collect();
     // Discord allows 4096 characters, and counts an emoji as two.
     let mut used = 0;
     let fits = lines.iter().take_while(|line| {
@@ -387,9 +163,91 @@ fn list(mine: &[&Server], none_at_all: bool) -> CreateEmbed {
         lines.truncate(fits);
         lines.push(more);
     }
-    CreateEmbed::new()
-        .title("Servers")
-        .description(lines.join("\n"))
+    let text = match (lines.is_empty(), shown.elsewhere) {
+        (false, _) => lines.join("\n"),
+        (true, true) => "No servers in this channel.".into(),
+        (true, false) => "No servers yet. Add one at https://enum.gg/console/developers".into(),
+    };
+    CreateEmbed::new().title("Servers").description(text)
+}
+
+/// What the status message shows: cards with a button to join, or a list.
+fn content(shown: &Shown) -> (Vec<CreateEmbed>, Vec<CreateActionRow>) {
+    let servers = &shown.servers;
+    let (mut embeds, mut buttons) = (Vec::new(), Vec::new());
+    // Discord allows 10 cards in a message.
+    if (1..=10).contains(&servers.len()) {
+        let alone = servers.len() == 1;
+        embeds.extend(servers.iter().map(card));
+        buttons.extend(
+            servers
+                .iter()
+                .filter_map(|server| join_button(server, alone)),
+        );
+    } else {
+        embeds.push(list(shown));
+    }
+    if let Some(last) = embeds.pop() {
+        // The API is free and asks for this credit.
+        let credit = CreateEmbedFooter::new("Powered by enum.gg");
+        embeds.push(last.footer(credit).timestamp(Timestamp::now()));
+    }
+    let rows = buttons.chunks(5); // which is what Discord allows
+    let rows = rows.map(|row| CreateActionRow::Buttons(row.to_vec()));
+    (embeds, rows.collect())
+}
+
+/// What one channel shows.
+#[derive(Clone, PartialEq)]
+struct Shown {
+    servers: Vec<Server>,
+    elsewhere: bool, // other channels show servers
+}
+
+/// The status message in one channel.
+struct Board {
+    discord: Arc<Http>,
+    channel: ChannelId,
+    name: String,
+    file: String, // which message it is, for after a restart
+    message: Option<MessageId>,
+}
+
+impl Board {
+    /// One edit at a time, with a pause after each: Discord limits how often a message
+    /// may change. Everything that happens meanwhile becomes a single edit.
+    async fn keep(mut self, mut changes: watch::Receiver<Option<Shown>>) {
+        while changes.changed().await.is_ok() {
+            let Some(shown) = changes.borrow_and_update().clone() else {
+                continue;
+            };
+            if let Err(err) = self.update(&shown).await {
+                println!("Board in #{} not updated, trying again: {err}", self.name);
+                changes.mark_changed();
+            }
+            sleep(Duration::from_secs(10)).await;
+        }
+    }
+
+    async fn update(&mut self, shown: &Shown) -> Result<(), Failure> {
+        let (embeds, rows) = content(shown);
+        if let Some(id) = self.message {
+            let edit = EditMessage::new()
+                .embeds(embeds.clone())
+                .components(rows.clone());
+            match self.channel.edit_message(&self.discord, id, edit).await {
+                // Somebody deleted it, so post a new one.
+                Err(err) if status_of(&err) == Some(StatusCode::NOT_FOUND) => self.message = None,
+                edited => return Ok(edited.map(drop)?),
+            }
+        } else if shown.servers.is_empty() && shown.elsewhere {
+            return Ok(()); // every server has a channel of its own, so this one needs no board
+        }
+        let new = CreateMessage::new().embeds(embeds).components(rows);
+        let id = self.channel.send_message(&self.discord, new).await?.id;
+        self.message = Some(id);
+        Ok(fs::write(&self.file, id.to_string())?)
+    }
 }
 
 /// The HTTP status, when that is what went wrong.
@@ -400,14 +258,98 @@ fn status_of(err: &serenity::Error) -> Option<StatusCode> {
     }
 }
 
-/// Replaces the file in one step, so a crash never leaves half of it.
-fn save(file: &Path, text: &str) -> io::Result<()> {
-    let new = file.with_extension("new");
-    fs::write(&new, text)?;
-    fs::rename(new, file)
+struct Bot {
+    discord: Arc<Http>,
+    home: ChannelId,                          // CHANNEL_ID
+    groups: BTreeMap<ChannelId, Vec<String>>, // channels.json
+    boards: BTreeMap<ChannelId, watch::Sender<Option<Shown>>>,
+    place: String, // the names of the channels
 }
 
-async fn run() -> Result<Infallible, Box<dyn Error>> {
+impl Bot {
+    /// Handles what Enum says, until trying again will not help. A dropped connection
+    /// comes back on its own. A revoked key does not.
+    async fn follow(&self, mut stream: EventStream) -> Result<Infallible, enum_gg::Error> {
+        loop {
+            match stream.next().await? {
+                Update::Event(event) => {
+                    self.refresh(stream.servers());
+                    if let Some(server) = stream.servers().get(&event.server.id) {
+                        self.alert(&event, server).await;
+                    }
+                }
+                Update::Connected => {
+                    println!(
+                        "Watching {} servers in {}.",
+                        stream.servers().len(),
+                        self.place
+                    );
+                    self.check_names(stream.servers());
+                    self.refresh(stream.servers());
+                }
+                // Every 10 minutes, to notice servers you added or removed.
+                Update::ServersRead => self.refresh(stream.servers()),
+                Update::Disconnected(why) => println!("Disconnected, trying again: {why}"),
+                Update::Problem(err) => println!("{err}"),
+                _ => {}
+            }
+        }
+    }
+
+    async fn alert(&self, event: &Event, server: &Server) {
+        let name = plain(name_of(server));
+        let text = match &event.data {
+            // A free host putting an empty server to sleep is not an outage.
+            EventData::Offline(offline) if offline.reason == OfflineReason::Sleeping => return,
+            EventData::Offline(_) => format!("🔴 **{name}** went offline"),
+            EventData::Online => format!("🟢 **{name}** is online"),
+            _ => return,
+        };
+        // Discord shows this as "3 minutes ago". After a restart it can be days.
+        let text = format!("{text} <t:{}:R>", event.occurred_at.timestamp());
+        for channel in self.channels_of(server) {
+            if let Err(err) = channel.say(&self.discord, &text).await {
+                println!("Alert not posted: {err}");
+            }
+        }
+    }
+
+    /// Where a server shows. One that channels.json leaves out goes to CHANNEL_ID.
+    fn channels_of(&self, server: &Server) -> Vec<ChannelId> {
+        let shows = |names: &[String]| names.iter().any(|name| is_server(name, server));
+        let groups = self.groups.iter().filter(|(_, names)| shows(names));
+        let ids: Vec<ChannelId> = groups.map(|(id, _)| *id).collect();
+        if ids.is_empty() { vec![self.home] } else { ids }
+    }
+
+    /// Hands every board its servers. Only one that shows something else now is edited.
+    fn refresh(&self, servers: &HashMap<String, Server>) {
+        for (channel, board) in &self.boards {
+            let here = |server: &&Server| self.channels_of(server).contains(channel);
+            let mut mine: Vec<Server> = servers.values().filter(here).cloned().collect();
+            mine.sort_by_key(|server| server.added_at);
+            let shown = Some(Shown {
+                elsewhere: servers.len() > mine.len(),
+                servers: mine,
+            });
+            board.send_if_modified(|held| {
+                let modified = *held != shown;
+                *held = shown;
+                modified
+            });
+        }
+    }
+
+    fn check_names(&self, servers: &HashMap<String, Server>) {
+        for name in self.groups.values().flatten() {
+            if !servers.values().any(|server| is_server(name, server)) {
+                println!("channels.json has \"{name}\", but no server has that name or id.");
+            }
+        }
+    }
+}
+
+async fn run() -> Result<Infallible, Failure> {
     // Settings from .env. A host can also set them another way.
     match dotenvy::from_path(".env") {
         // The error itself has the line in it, which can be the key.
@@ -420,95 +362,89 @@ async fn run() -> Result<Infallible, Box<dyn Error>> {
     let mut missing = vec!["ENUM_KEY", "DISCORD_TOKEN", "CHANNEL_ID"];
     missing.retain(|name| setting(name).is_empty());
     if !missing.is_empty() {
-        let names = missing.join(", ");
-        return Err(format!(
-            "{names} not set. Copy .env.example to .env in this folder and fill it in."
-        )
-        .into());
+        let missing = missing.join(", ");
+        let help = "Copy .env.example to .env in this folder and fill it in.";
+        return Err(format!("{missing} not set. {help}").into());
     }
+    // channels.json: { "channel id": ["server name or id", ...] }
     let groups: BTreeMap<ChannelId, Vec<String>> = match fs::read("channels.json") {
-        Ok(text) => serde_json::from_slice(&text)
-            .map_err(|err| format!("channels.json is not right: {err}"))?,
         Err(err) if err.kind() == io::ErrorKind::NotFound => BTreeMap::new(),
-        Err(err) => return Err(format!("channels.json is not right: {err}").into()),
+        read => read
+            .map_err(Failure::from)
+            .and_then(|text| Ok(serde_json::from_slice(&text)?))
+            .map_err(|err| format!("channels.json is not right: {err}"))?,
     };
+    let home = setting("CHANNEL_ID");
+    let home: ChannelId = home
+        .parse()
+        .map_err(|_| format!("CHANNEL_ID is not a channel id: {home}"))?;
     fs::create_dir_all("data")?;
 
     // Nothing the bot posts can ping anybody.
-    let nobody = CreateAllowedMentions::new();
     let discord = HttpBuilder::new(setting("DISCORD_TOKEN"))
-        .default_allowed_mentions(nobody)
+        .default_allowed_mentions(CreateAllowedMentions::new())
         .build();
-    discord
-        .get_current_user()
-        .await
-        .map_err(|err| match status_of(&err) {
-            Some(StatusCode::UNAUTHORIZED) => {
-                "Discord refused DISCORD_TOKEN. In the developer portal choose Bot, then Reset \
-             Token, and put the new one in .env."
-                    .into()
-            }
-            _ => format!("Could not sign in to Discord: {err}"),
-        })?;
+    if let Err(err) = discord.get_current_user().await {
+        return Err(match status_of(&err) {
+            Some(StatusCode::UNAUTHORIZED) => "Discord refused DISCORD_TOKEN. In the developer \
+                portal choose Bot, then Reset Token, and put the new one in .env."
+                .into(),
+            _ => format!("Could not sign in to Discord: {err}").into(),
+        });
+    }
+    let mut online = ClientBuilder::new_with_http(discord, GatewayIntents::empty()).await?;
+    let discord = online.http.clone();
 
-    let home = setting("CHANNEL_ID");
-    let home = home
-        .parse()
-        .map_err(|_| format!("CHANNEL_ID is not a channel id: {home}"))?;
-    let mut boards = BTreeMap::new();
-    for channel in groups.keys().copied().chain([home]) {
-        let Some(found) = discord
-            .get_channel(channel)
-            .await
-            .ok()
-            .and_then(Channel::guild)
-        else {
-            return Err(format!(
-                "Can't open channel {channel}. Is your bot in that Discord, and can it see \
-                 the channel?"
-            )
-            .into());
+    let (mut boards, mut names) = (BTreeMap::new(), Vec::new());
+    let channels: BTreeSet<ChannelId> = groups.keys().copied().chain([home]).collect();
+    for channel in channels {
+        let found = discord.get_channel(channel).await.ok();
+        let Some(found) = found.and_then(Channel::guild) else {
+            let help = "Is your bot in that Discord, and can it see the channel?";
+            return Err(format!("Can't open channel {channel}. {help}").into());
         };
+        names.push(format!("#{}", found.name));
+        let file = format!("data/message-{channel}.txt");
+        let saved = fs::read_to_string(&file).ok();
         let board = Board {
+            discord: discord.clone(),
             channel,
             name: found.name,
-            file: format!("data/message-{channel}.txt").into(),
-            changed: Notify::new(),
+            message: saved.and_then(|id| id.trim().parse().ok()),
+            file,
         };
-        boards.insert(channel, board);
+        let (changes, changed) = watch::channel(None);
+        boards.insert(channel, changes);
+        tokio::spawn(board.keep(changed));
     }
 
-    let mut online = ClientBuilder::new_with_http(discord, GatewayIntents::empty()).await?;
+    // Track::Servers keeps stream.servers() up to date from the events. The file is the
+    // last event we handled, so after a restart it carries on from there.
+    let api = Client::from_env()?;
+    let stream = api.stream().track(Track::Servers);
+    let stream = stream.cursor_file("data/cursor.txt").start();
+    let place = names.join(", ");
     let bot = Bot {
-        api: env::var("ENUM_URL").unwrap_or("https://api.enum.gg".into()),
-        key: setting("ENUM_KEY"),
-        http: reqwest::Client::builder()
-            .timeout(Duration::from_secs(30))
-            .build()?,
-        discord: online.http.clone(),
+        discord,
         home,
         groups,
         boards,
-        servers: Mutex::default(),
+        place,
     };
 
-    // online.start() shows the bot as online. None of these ends unless something is
-    // wrong. Stop then, and say why, rather than leave a message that no longer
-    // changes.
-    let boards = join_all(bot.boards.values().map(|board| bot.keep_board(board)));
+    // online.start() shows the bot as online. Neither ends unless something is wrong.
+    // Stop then, and say why, rather than leave a message that no longer changes.
     let why = tokio::select! {
         ended = online.start() => match ended {
             Err(serenity::Error::Gateway(GatewayError::InvalidAuthentication)) => {
                 "Discord ended the connection: DISCORD_TOKEN is no longer valid".into()
             }
-            Err(err) => format!("Discord ended the connection: {err}"),
+            Err(err) => format!("Discord ended the connection: {err}").into(),
             Ok(()) => "Discord ended the connection".into(),
         },
-        why = bot.stay_connected() => why,
-        _ = boards => "The boards stopped".into(),
-        () = bot.read_again() => "Reading the servers stopped".into(),
+        Err(err) = bot.follow(stream) => err.into(),
     };
-    Err(why.into())
+    Err(why)
 }
 
 #[tokio::main]

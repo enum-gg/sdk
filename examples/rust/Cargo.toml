@@ -6,11 +6,8 @@ publish = false
 
 [dependencies]
 axum = "0.8"
-chrono = { version = "0.4", features = ["serde"] }
-futures-util = "0.3"
-reqwest = { version = "0.13", features = ["json", "query"] }
-serde = { version = "1", features = ["derive"] }
+enum-gg = { git = "https://github.com/enum-gg/sdk", tag = "go/v0.7.0", version = "0.7.0" }
+# 0.12 is the one enum-gg uses, so there is one HTTP client and not two.
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde_json = "1"
-standardwebhooks = "1"
-tokio = { version = "1", features = ["full"] }
-tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "time"] }
