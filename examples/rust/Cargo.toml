@@ -6,7 +6,7 @@ publish = false
 
 [dependencies]
 axum = "0.8"
-enum-gg = { git = "https://github.com/enum-gg/sdk", tag = "go/v0.7.0", version = "0.7.0" }
+enum-gg = "0.7"
 # 0.12 is the one enum-gg uses, so there is one HTTP client and not two.
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde_json = "1"

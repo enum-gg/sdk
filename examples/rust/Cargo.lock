@@ -253,7 +253,8 @@ dependencies = [
 [[package]]
 name = "enum-gg"
 version = "0.7.0"
-source = "git+https://github.com/enum-gg/sdk?tag=go%2Fv0.7.0#70fc940cb8014474cd4e3063bfa31ae182c8ce9f"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "81a542f2235975b4d423b97e21d8b3f8c3502a4b82d8194af6e36421078c24bc"
 dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",

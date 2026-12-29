@@ -1,2 +1,2 @@
-enum-gg @ https://github.com/enum-gg/sdk/archive/refs/tags/go/v0.7.0.zip#subdirectory=python
+enum-gg==0.7.0
 discord.py==2.7.1

@@ -11,10 +11,8 @@ more. The API is free.
 Fully typed, for asyncio. Needs Python 3.11 or newer. Its one dependency is aiohttp,
 which discord.py already installs.
 
-It is not on PyPI yet, so do not install it by name. This gets it from here:
-
 ```sh
-pip install "enum-gg @ https://github.com/enum-gg/sdk/archive/refs/tags/go/v0.7.0.zip#subdirectory=python"
+pip install enum-gg
 ```
 
 Create a project and a key at [enum.gg/console/developers](https://enum.gg/console/developers).
