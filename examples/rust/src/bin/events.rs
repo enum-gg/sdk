@@ -1,5 +1,5 @@
-//! Says in a Discord channel when one of your game servers goes down or comes
-//! back. After a restart it carries on where it stopped.
+//! Says in a Discord channel when one of your game servers goes down, comes
+//! back or gets its first player. After a restart it carries on where it stopped.
 use std::{env, error::Error, fs, process, time::Duration};
 
 use futures_util::{SinkExt, StreamExt};
@@ -28,9 +28,6 @@ struct Data {
     previous: Option<String>,
     #[allow(dead_code)]
     current: Option<String>,
-    /// For `server.players_changed`, with `players` for the count now.
-    #[serde(rename = "previousPlayers")]
-    previous_players: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -87,9 +84,8 @@ async fn handle(event: &Event) {
             announce(&format!("{name} went offline")).await
         }
         "server.online" => announce(&format!("{name} is online")).await,
-        "server.players_changed" if event.data.previous_players == Some(0) => {
-            announce(&format!("Someone is playing on {name}")).await
-        }
+        // Comes when somebody joins a server that was empty for 10 minutes.
+        "server.first_player" => announce(&format!("Someone is playing on {name}")).await,
         _ => {}
     }
 }

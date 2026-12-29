@@ -57,13 +57,14 @@ async fn main() -> Result<(), enum_gg::Error> {
 | `ModeChanged` | The game mode changed | `previous`, `current` |
 | `VersionChanged` | The server was updated | `previous`, `current` |
 | `Renamed` | The server changed its name | `previous`, `current` |
+| `FirstPlayer` | Somebody joined after nobody had been on for 10 minutes | `players`, `empty_since` |
 | `PlayersChanged` | The number of players changed | `previous_players`, `players` |
 | `PlayersJoined` | Somebody joined | `names`, `count`, `players` |
 | `PlayersLeft` | Somebody left | `names`, `count`, `players` |
 | `ScoreboardChanged` | A score, ping or team changed | `rows`, `players` |
 
-The four about players are live only: they are not sent again after your program was away.
-The last three come only when you name them in `.events()` or track them, as below.
+The last four are live only: they are not sent again after your program was away. The last
+three come only when you name them in `.events()` or track them, as below.
 
 ## Show the current state without asking for it
 

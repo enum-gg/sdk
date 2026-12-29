@@ -132,6 +132,13 @@ export type ModeChangedEvent = Event<'server.mode_changed', Change>;
 export type VersionChangedEvent = Event<'server.version_changed', Change>;
 export type RenamedEvent = Event<'server.renamed', Change>;
 /**
+ * Somebody joined after nobody had been on for at least 10 minutes. Sent once
+ * each time, and also after your bot was away. `players` is how many are on now,
+ * and `emptySince` is when Enum first saw nobody on. It never says who joined:
+ * use `server.players_joined` for that.
+ */
+export type FirstPlayerEvent = Event<'server.first_player', { players: number; emptySince: string }>;
+/**
  * Live only: not sent again after your bot was away. The number is what the
  * game reports, and some games count bots.
  */
@@ -167,6 +174,7 @@ export type ServerEvent =
   | ModeChangedEvent
   | VersionChangedEvent
   | RenamedEvent
+  | FirstPlayerEvent
   | PlayersChangedEvent
   | PlayersJoinedEvent
   | PlayersLeftEvent

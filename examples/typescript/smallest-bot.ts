@@ -25,9 +25,8 @@ stream.on('server.offline', async ({ server, data }) => {
   if (data.reason !== 'sleeping') await say(`${nameOf(server)} went offline`);
 });
 stream.on('server.online', ({ server }) => say(`${nameOf(server)} is online`));
-stream.on('server.players_changed', async ({ server, data }) => {
-  if (data.previousPlayers === 0) await say(`Someone is playing on ${nameOf(server)}`);
-});
+// Comes when somebody joins a server that was empty for 10 minutes.
+stream.on('server.first_player', ({ server }) => say(`Someone is playing on ${nameOf(server)}`));
 
 await stream.connect();
 console.log('Connected. Waiting for something to change.');

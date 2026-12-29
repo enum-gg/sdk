@@ -25,6 +25,7 @@ READ: dict[str, Callable[[Any], Any]] = {
     "ChangeEvent": to_event,
     "EventList": to_event_page,
     "EventMessage": lambda d: to_event(d["event"]),
+    "FirstPlayerEvent": to_event,
     "OfflineEvent": to_event,
     "OnlineEvent": to_event,
     "PlayerList": to_player_list,

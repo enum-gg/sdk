@@ -1,6 +1,6 @@
 [package]
 name = "enum-gg"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 rust-version = "1.88"
 description = "Live game server events, status and player lists from Enum, for your own Discord bot, dashboard or script."

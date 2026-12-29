@@ -15,6 +15,7 @@ const (
 	EventModeChanged    EventType = "server.mode_changed"
 	EventVersionChanged EventType = "server.version_changed"
 	EventRenamed        EventType = "server.renamed"
+	EventFirstPlayer    EventType = "server.first_player"
 	EventPlayersChanged EventType = "server.players_changed"
 	// The next three come only to a stream that names or tracks them.
 	EventPlayersJoined     EventType = "server.players_joined"
@@ -49,8 +50,8 @@ type EventServer struct {
 }
 
 // EventData is Online, Offline, MapChanged, ModeChanged, VersionChanged,
-// Renamed, PlayersChanged, PlayersJoined, PlayersLeft, ScoreboardChanged,
-// WebhookTest, or Unknown for a type newer than this package.
+// Renamed, FirstPlayer, PlayersChanged, PlayersJoined, PlayersLeft,
+// ScoreboardChanged, WebhookTest, or Unknown for a type newer than this package.
 type EventData interface{ eventData() }
 
 // Online means the server answers again.
@@ -94,6 +95,16 @@ type VersionChanged struct {
 type Renamed struct {
 	Previous string `json:"previous,omitzero"`
 	Current  string `json:"current,omitzero"`
+}
+
+// FirstPlayer means somebody joined after nobody had been on for at least 10
+// minutes. It is sent once each time, and also after you were away. It never says
+// who joined: PlayersJoined does.
+type FirstPlayer struct {
+	// Players is how many are on now.
+	Players int `json:"players"`
+	// EmptySince is when Enum first saw nobody on.
+	EmptySince time.Time `json:"emptySince"`
 }
 
 // PlayersChanged is live only: it is not sent again after you were away. The
@@ -149,6 +160,7 @@ func (MapChanged) eventData()        {}
 func (ModeChanged) eventData()       {}
 func (VersionChanged) eventData()    {}
 func (Renamed) eventData()           {}
+func (FirstPlayer) eventData()       {}
 func (PlayersChanged) eventData()    {}
 func (PlayersJoined) eventData()     {}
 func (PlayersLeft) eventData()       {}
@@ -163,6 +175,7 @@ var decoders = map[EventType]func(json.RawMessage) EventData{
 	EventModeChanged:       decode[ModeChanged],
 	EventVersionChanged:    decode[VersionChanged],
 	EventRenamed:           decode[Renamed],
+	EventFirstPlayer:       decode[FirstPlayer],
 	EventPlayersChanged:    decode[PlayersChanged],
 	EventPlayersJoined:     decode[PlayersJoined],
 	EventPlayersLeft:       decode[PlayersLeft],

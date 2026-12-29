@@ -126,6 +126,7 @@ func TestServersAreReadOnceAndThenChangedByEvents(t *testing.T) {
 	w.event(12, "server.mode_changed", `{"previous":null,"current":"duel"}`)
 	w.event(12, "server.version_changed", `{"previous":null,"current":"2"}`)
 	w.event(12, "server.renamed", `{"previous":null,"current":"New"}`)
+	w.event(12, "server.first_player", `{"players":1,"emptySince":"2026-01-01T00:00:00Z"}`)
 	w.event(13, "server.exploded", `{}`)
 	w.handled()
 	s := get()

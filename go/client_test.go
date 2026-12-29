@@ -192,7 +192,7 @@ func TestPublishedExamples(t *testing.T) {
 	}
 	types := map[string]any{
 		"ChangeEvent.json": &Event{}, "OfflineEvent.json": &Event{}, "OnlineEvent.json": &Event{}, "PlayersEvent.json": &Event{},
-		"RosterEvent.json": &Event{}, "ScoreboardEvent.json": &Event{}, "WebhookTest.json": &Event{},
+		"FirstPlayerEvent.json": &Event{}, "RosterEvent.json": &Event{}, "ScoreboardEvent.json": &Event{}, "WebhookTest.json": &Event{},
 		"EventList.json": &EventPage{}, "PlayerList.json": &PlayerList{}, "Server.json": &Server{}, "Uptime.json": &Uptime{},
 	}
 	wrapped := map[string]func(t *testing.T, raw []byte){

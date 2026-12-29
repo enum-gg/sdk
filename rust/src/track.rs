@@ -137,7 +137,8 @@ impl Tracker {
     async fn apply_to_server(&mut self, event: &Event) {
         let id = &event.server.id;
         if let Some(server) = self.servers.get_mut(id) {
-            if BY_NAME.contains(&event.event_type()) {
+            let kind = event.event_type();
+            if kind == EventType::FirstPlayer || BY_NAME.contains(&kind) {
                 return; // a changed count has its own event
             }
             if change(server, event) {

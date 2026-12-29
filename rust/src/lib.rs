@@ -31,8 +31,8 @@ pub use chart::{Chart, ChartSize};
 pub use client::Client;
 pub use error::{Error, ErrorCode};
 pub use event::{
-    Change, Event, EventData, EventPage, EventServer, EventType, Moved, Offline, OfflineReason,
-    OtherEvent, PlayersChanged, Scoreboard,
+    Change, Event, EventData, EventPage, EventServer, EventType, FirstPlayer, Moved, Offline,
+    OfflineReason, OtherEvent, PlayersChanged, Scoreboard,
 };
 pub use stream::{EventStream, StreamBuilder, Track, Update};
 pub use types::{

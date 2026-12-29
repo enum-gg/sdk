@@ -131,6 +131,8 @@ impl State {
                 server.status = if sleeping { "sleeping" } else { "offline" }.into();
                 server.players = None;
             }
+            // Nothing to change: the count comes with server.players_changed.
+            ("server.first_player", Some(_)) => {}
             // Back online, renamed, or new to you: read that one server again.
             _ => {
                 sleep(Duration::from_secs(2)).await; // it is there a moment after

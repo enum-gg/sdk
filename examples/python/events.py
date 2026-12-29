@@ -1,5 +1,5 @@
 """Says in a Discord channel when one of your game servers goes down, comes back
-or stops being empty. After a restart it carries on where it stopped."""
+or gets its first player. After a restart it carries on where it stopped."""
 
 import asyncio
 import json
@@ -31,7 +31,8 @@ async def handle(event):
             await announce(f"{name} went offline")
         case "server.online":
             await announce(f"{name} is online")
-        case "server.players_changed" if data["previousPlayers"] == 0:
+        # Comes when somebody joins a server that was empty for 10 minutes.
+        case "server.first_player":
             await announce(f"Someone is playing on {name}")
 
 

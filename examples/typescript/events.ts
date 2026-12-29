@@ -35,9 +35,8 @@ stream.on('server.offline', async (event) => {
   await announce(`${nameOf(event.server)} went offline`);
 });
 stream.on('server.online', (event) => announce(`${nameOf(event.server)} is online`));
-stream.on('server.players_changed', async (event) => {
-  if (event.data.previousPlayers === 0) await announce(`Someone is playing on ${nameOf(event.server)}`);
-});
+// Comes when somebody joins a server that was empty for 10 minutes.
+stream.on('server.first_player', (event) => announce(`Someone is playing on ${nameOf(event.server)}`));
 // A dropped connection comes back on its own. A revoked key does not.
 stream.on('error', (err) => {
   console.error(err instanceof Error ? err.message : err);

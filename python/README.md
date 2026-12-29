@@ -59,13 +59,14 @@ The import is `enum_gg`, because `enum` is a part of Python.
 | `server.mode_changed` | The game mode changed | `previous`, `current` |
 | `server.version_changed` | The server was updated | `previous`, `current` |
 | `server.renamed` | The server changed its name | `previous`, `current` |
+| `server.first_player` | Somebody joined after nobody had been on for 10 minutes | `players`, `empty_since` |
 | `server.players_changed` | The number of players changed | `previous_players`, `players` |
 | `server.players_joined` | Somebody joined | `names`, `count`, `players` |
 | `server.players_left` | Somebody left | `names`, `count`, `players` |
 | `server.scoreboard_changed` | A score, ping or team changed | `rows`, `players` |
 
-The four about players are live only: they are not sent again after your bot was away. The
-number is what the game reports, and some games count bots.
+The last four are live only: they are not sent again after your bot was away. The number
+of players is what the game reports, and some games count bots.
 
 Names are the ones in the [API reference](https://enum.gg/docs/developers), written the
 Python way: `lastCheckedAt` is `last_checked_at`, and times are `datetime` in UTC.

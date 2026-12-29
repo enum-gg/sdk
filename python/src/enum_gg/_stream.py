@@ -30,6 +30,7 @@ from ._models import (
     JSON,
     ChangeEvent,
     Event,
+    FirstPlayerEvent,
     OfflineEvent,
     OnlineEvent,
     PlayerList,
@@ -60,6 +61,7 @@ UNNAMED = (
     "server.mode_changed",
     "server.version_changed",
     "server.renamed",
+    "server.first_player",
     "server.players_changed",
 )
 NAMES = {"event", "connected", "servers", "disconnected", "resync", "error", *UNNAMED, *BY_NAME}
@@ -224,6 +226,8 @@ class EventStream:
             "server.map_changed", "server.mode_changed", "server.version_changed", "server.renamed"
         ],
     ) -> _On[ChangeEvent]: ...
+    @overload
+    def on(self, name: Literal["server.first_player"]) -> _On[FirstPlayerEvent]: ...
     @overload
     def on(self, name: Literal["server.players_changed"]) -> _On[PlayersEvent]: ...
     @overload
@@ -594,7 +598,7 @@ class EventStream:
     async def _apply_to_server(self, event: Event) -> None:
         server = self._held.get(event.server.id)
         if server:
-            if isinstance(event, RosterEvent | ScoreboardEvent | UnknownEvent):
+            if isinstance(event, FirstPlayerEvent | RosterEvent | ScoreboardEvent | UnknownEvent):
                 return  # a changed count has its own event
             # Caught up on after a read that already had something newer.
             if server.last_checked_at and event.recorded_at < server.last_checked_at:

@@ -486,7 +486,7 @@ async fn asks_for_names_only_when_you_want_them() {
     let left = asked(Some(vec![EventType::PlayersLeft]), Some(Track::Servers)).await;
     assert!(has(&left, "server.players_left") && has(&left, "server.online"));
     let scores = asked(None, Some(Track::Scoreboards)).await;
-    assert_eq!(scores.as_array().unwrap().len(), 10);
+    assert_eq!(scores.as_array().unwrap().len(), 11);
 }
 
 #[test]

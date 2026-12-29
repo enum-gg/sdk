@@ -79,8 +79,12 @@ async fn servers_are_read_once_and_then_changed_by_events() {
     assert_eq!(held.version.as_deref(), Some("2"));
     assert_eq!((&held.name, held.display_name()), (&None, "s"));
 
+    let first = json!({ "players": 1, "emptySince": at(1) });
+    fake.send(event(7, 12, "server.first_player", first));
+    next_event(&mut stream).await;
+
     fake.send(event(
-        7,
+        8,
         13,
         "server.offline",
         json!({ "reason": "sleeping" }),
@@ -91,8 +95,8 @@ async fn servers_are_read_once_and_then_changed_by_events() {
     assert_eq!(fake.calls().len(), 1, "no reads for any of that");
 
     // Back online, and a server added since: the event does not say the rest.
-    fake.send(event(8, 20, "server.online", json!({})));
-    fake.send(event_on("new", 9, 21, "server.map_changed", to("x")));
+    fake.send(event(9, 20, "server.online", json!({})));
+    fake.send(event_on("new", 10, 21, "server.map_changed", to("x")));
     next_event(&mut stream).await;
     assert_eq!(stream.servers()["s"].players.unwrap().current, 5);
     next_event(&mut stream).await;

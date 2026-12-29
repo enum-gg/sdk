@@ -38,7 +38,9 @@ def verify_webhook(*, secret: str, headers: Headers, body: bytes | str) -> Event
     try:
         key = base64.b64decode(secret.removeprefix("whsec_"), validate=True)
     except ValueError:
-        raise ValueError("That is not a signing secret. It starts with whsec_.") from None
+        key = b""
+    if not key:  # anyone can sign with an empty one
+        raise ValueError("That is not a signing secret. It starts with whsec_.")
 
     given = {name.lower(): value for name, value in headers.items()}
     sent_id, sent_at = given.get("webhook-id"), given.get("webhook-timestamp")

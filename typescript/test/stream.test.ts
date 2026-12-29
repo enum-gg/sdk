@@ -172,15 +172,15 @@ test('track keeps the servers up to date from events, reading them once', async 
   await until(() => seen === 3);
   assert.deepEqual(stream.servers.get('s')?.players, { current: 4, max: 10 });
   assert.equal(stream.servers.get('s')?.map, 'next');
-  send(socket, change(4, 13, 'server.offline', { reason: 'sleeping' }));
-  await until(() => seen === 4);
+  send(socket, change(4, 12, 'server.first_player', { players: 4, emptySince: at(1) }), change(5, 13, 'server.offline', { reason: 'sleeping' }));
+  await until(() => seen === 5);
   assert.equal(stream.servers.get('s')?.status, 'sleeping');
   assert.equal(stream.servers.get('s')?.players, null);
   assert.equal(reads.length, 1, 'no reads for any of that');
 
   // Back online, and a server added since: the event does not say the rest.
-  send(socket, change(5, 20, 'server.online', {}), change(6, 21, 'server.map_changed', { previous: null, current: 'x' }, 'new'));
-  await until(() => seen === 6);
+  send(socket, change(6, 20, 'server.online', {}), change(7, 21, 'server.map_changed', { previous: null, current: 'x' }, 'new'));
+  await until(() => seen === 7);
   assert.equal(stream.servers.get('s')?.players?.current, 5);
   assert.ok(stream.servers.has('new'));
   assert.deepEqual(reads.slice(1), ['/v1/servers/s', '/v1/servers/new']);

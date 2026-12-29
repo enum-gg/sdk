@@ -36,8 +36,7 @@ type Event struct {
 	Data struct {
 		Reason            string  // server.offline
 		Previous, Current *string // map, mode, version and name changes
-		PreviousPlayers   int     // server.players_changed
-		Players           int
+		Players           int     // server.first_player and server.players_changed
 	}
 }
 
@@ -66,7 +65,8 @@ func handle(event Event) {
 		announce(name + " went offline")
 	case event.Type == "server.online":
 		announce(name + " is online")
-	case event.Type == "server.players_changed" && event.Data.PreviousPlayers == 0:
+	// Comes when somebody joins a server that was empty for 10 minutes.
+	case event.Type == "server.first_player":
 		announce("Someone is playing on " + name)
 	}
 }

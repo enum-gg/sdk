@@ -404,7 +404,7 @@ func (s *Stream) wanted() []EventType {
 	}
 	types := []EventType{
 		EventOnline, EventOffline, EventMapChanged, EventModeChanged, EventVersionChanged,
-		EventRenamed, EventPlayersChanged, EventPlayersJoined, EventPlayersLeft,
+		EventRenamed, EventFirstPlayer, EventPlayersChanged, EventPlayersJoined, EventPlayersLeft,
 	}
 	if s.opts.Track == TrackScores {
 		types = append(types, EventScoreboardChanged)

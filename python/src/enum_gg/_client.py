@@ -24,7 +24,7 @@ from ._models import (
 )
 from ._stream import EventStream
 
-VERSION = "0.6.0"  # pyproject.toml reads it here
+VERSION = "0.7.0"  # pyproject.toml reads it here
 TIMEOUT = 60  # adding a server waits for it to answer
 TRIES = 3
 

@@ -20,6 +20,8 @@ words! {
         VersionChanged = "server.version_changed",
         /// See [`EventData::Renamed`].
         Renamed = "server.renamed",
+        /// See [`EventData::FirstPlayer`].
+        FirstPlayer = "server.first_player",
         /// See [`EventData::PlayersChanged`].
         PlayersChanged = "server.players_changed",
         /// See [`EventData::PlayersJoined`].
@@ -70,6 +72,7 @@ impl Event {
             EventData::ModeChanged(_) => EventType::ModeChanged,
             EventData::VersionChanged(_) => EventType::VersionChanged,
             EventData::Renamed(_) => EventType::Renamed,
+            EventData::FirstPlayer(_) => EventType::FirstPlayer,
             EventData::PlayersChanged(_) => EventType::PlayersChanged,
             EventData::PlayersJoined(_) => EventType::PlayersJoined,
             EventData::PlayersLeft(_) => EventType::PlayersLeft,
@@ -98,8 +101,8 @@ impl EventServer {
     }
 }
 
-/// What happened. The four about players are live only: they are not sent again
-/// after your program was away.
+/// What happened. `PlayersChanged` and the three after it are live only: they are
+/// not sent again after your program was away.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum EventData {
@@ -115,6 +118,9 @@ pub enum EventData {
     VersionChanged(Change),
     /// The server changed its name.
     Renamed(Change),
+    /// Somebody joined after nobody had been on for at least 10 minutes. Sent once
+    /// each time. It never says who joined: `PlayersJoined` does.
+    FirstPlayer(FirstPlayer),
     /// The number of players changed.
     PlayersChanged(PlayersChanged),
     /// Players joined. Sent only when you ask for it: by name, or with
@@ -146,6 +152,17 @@ pub struct Change {
     pub previous: Option<String>,
     /// Now.
     pub current: Option<String>,
+}
+
+/// Somebody on a server that had been empty for a while.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct FirstPlayer {
+    /// How many are on now.
+    pub players: u32,
+    /// When Enum first saw nobody on.
+    pub empty_since: DateTime<Utc>,
 }
 
 /// A new number of players, as the game reports it. Some games count bots.
@@ -245,6 +262,7 @@ impl EventData {
             EventType::ModeChanged => known(&data, Self::ModeChanged),
             EventType::VersionChanged => known(&data, Self::VersionChanged),
             EventType::Renamed => known(&data, Self::Renamed),
+            EventType::FirstPlayer => known(&data, Self::FirstPlayer),
             EventType::PlayersChanged => known(&data, Self::PlayersChanged),
             EventType::PlayersJoined => known(&data, Self::PlayersJoined),
             EventType::PlayersLeft => known(&data, Self::PlayersLeft),

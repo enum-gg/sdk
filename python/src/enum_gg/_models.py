@@ -174,6 +174,23 @@ class ChangeEvent(_Event):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class FirstPlayerData:
+    players: int
+    """How many are on now."""
+    empty_since: datetime
+    """When Enum first saw nobody on."""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class FirstPlayerEvent(_Event):
+    """Somebody joined after nobody had been on for at least 10 minutes. Sent once each time, and
+    also after your bot was away. It never says who joined: use ``server.players_joined`` for that."""
+
+    type: Literal["server.first_player"]
+    data: FirstPlayerData
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class PlayersData:
     previous_players: int
     players: int
@@ -234,7 +251,14 @@ class UnknownEvent(_Event):
 
 
 Event: TypeAlias = (
-    OnlineEvent | OfflineEvent | ChangeEvent | PlayersEvent | RosterEvent | ScoreboardEvent | UnknownEvent
+    OnlineEvent
+    | OfflineEvent
+    | ChangeEvent
+    | FirstPlayerEvent
+    | PlayersEvent
+    | RosterEvent
+    | ScoreboardEvent
+    | UnknownEvent
 )
 
 
@@ -372,6 +396,9 @@ def to_event(d: JSON) -> Event:
         case "server.map_changed" | "server.mode_changed" | "server.version_changed" | "server.renamed":
             change = ChangeData(previous=data.get("previous"), current=data.get("current"))
             return ChangeEvent(**about, data=change)
+        case "server.first_player":
+            first = FirstPlayerData(players=data["players"], empty_since=_time(data["emptySince"]))
+            return FirstPlayerEvent(**about, data=first)
         case "server.players_changed":
             counts = PlayersData(previous_players=data["previousPlayers"], players=data["players"])
             return PlayersEvent(**about, data=counts)

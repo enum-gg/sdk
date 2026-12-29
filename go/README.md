@@ -70,15 +70,17 @@ such as a key that was refused.
 | `ModeChanged` | The game mode changed | `Previous`, `Current` |
 | `VersionChanged` | The server was updated | `Previous`, `Current` |
 | `Renamed` | The server changed its name | `Previous`, `Current` |
+| `FirstPlayer` | Somebody joined after nobody had been on for 10 minutes | `Players`, `EmptySince` |
 | `PlayersChanged` | The number of players changed | `PreviousPlayers`, `Players` |
 | `PlayersJoined` | Somebody joined | `Names`, `Count`, `Players` |
 | `PlayersLeft` | Somebody left | `Names`, `Count`, `Players` |
 | `ScoreboardChanged` | A score, ping or team changed | `Rows`, `Players` |
 | `Unknown` | Something newer than this package | `JSON` |
 
-The four about players are live only: they are not sent again after your program was away.
-The number is what the game reports, and some games count bots. The last three of them come
-only when you track them, as below, or name them in `StreamOptions.Events`.
+`PlayersChanged` and the three after it are live only: they are not sent again after your
+program was away. The number of players is what the game reports, and some games count bots.
+`PlayersJoined`, `PlayersLeft` and `ScoreboardChanged` come only when you track them, as
+below, or name them in `StreamOptions.Events`.
 
 ## Show the current state without asking for it
 

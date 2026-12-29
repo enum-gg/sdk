@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	version = "0.6.0"
+	version = "0.7.0"
 
 	callTimeout = time.Minute // adding a server waits for it to answer
 	callTries   = 3

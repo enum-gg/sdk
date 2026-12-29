@@ -12,7 +12,7 @@ export interface ClientOptions {
 
 const TIMEOUT_MS = 60_000; // adding a server waits for it to answer
 const TRIES = 3;
-const VERSION = '0.6.0'; // package.json, checked by sdk/embed_test.go
+const VERSION = '0.7.0'; // package.json, checked by sdk/embed_test.go
 
 export class EnumClient {
   // Private fields, so that logging the client does not print the key.

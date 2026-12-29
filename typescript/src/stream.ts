@@ -71,9 +71,11 @@ const KEY_REVOKED = 4001;
 const TRY_LATER = 1013;
 /** Sent only to a stream that names them. */
 const BY_NAME: EventType[] = ['server.players_joined', 'server.players_left', 'server.scoreboard_changed'];
+/** They change nothing we hold: the new count comes with server.players_changed. */
+const NO_CHANGE: EventType[] = ['server.first_player', ...BY_NAME];
 const EVENTS: EventType[] = [
   'server.online', 'server.offline', 'server.map_changed', 'server.mode_changed', 'server.version_changed', 'server.renamed',
-  'server.players_changed', ...BY_NAME,
+  'server.first_player', 'server.players_changed', ...BY_NAME,
 ];
 const NAMES = new Set<string>(['event', 'connected', 'servers', 'disconnected', 'resync', 'error', ...EVENTS]);
 const FIRST_WAIT_MS = 1_000;
@@ -365,7 +367,7 @@ export class EventStream {
   async #applyToServer(event: ServerEvent): Promise<void> {
     const { id } = event.server;
     const server = this.#servers.get(id);
-    if (server && BY_NAME.includes(event.type)) return; // a changed count has its own event
+    if (server && NO_CHANGE.includes(event.type)) return;
     // Caught up on after a read that already had something newer.
     if (server?.lastCheckedAt && Date.parse(event.recordedAt) < Date.parse(server.lastCheckedAt)) return;
     const change = (now: Partial<Server>) => void this.#servers.set(id, { ...server!, ...now, lastCheckedAt: event.recordedAt });

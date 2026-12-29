@@ -1,5 +1,5 @@
 {
   "private": true,
   "type": "module",
-  "dependencies": { "@enum-gg/sdk": "file:../../release/enum-gg-sdk-0.6.0.tgz" }
+  "dependencies": { "@enum-gg/sdk": "file:../../release/enum-gg-sdk-0.7.0.tgz" }
 }

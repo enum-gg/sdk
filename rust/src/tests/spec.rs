@@ -53,6 +53,7 @@ fn every_published_example_is_understood() {
         println!("{name}");
         match name {
             "ChangeEvent.json" => assert_eq!(event(text), EventType::MapChanged),
+            "FirstPlayerEvent.json" => assert_eq!(event(text), EventType::FirstPlayer),
             "OfflineEvent.json" => assert_eq!(event(text), EventType::Offline),
             "OnlineEvent.json" => assert_eq!(event(text), EventType::Online),
             "PlayersEvent.json" => assert_eq!(event(text), EventType::PlayersChanged),
@@ -87,5 +88,5 @@ fn every_published_example_is_understood() {
         }
         seen += 1;
     }
-    assert!(seen >= 19);
+    assert!(seen >= 20);
 }

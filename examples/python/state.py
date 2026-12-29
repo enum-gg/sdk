@@ -55,6 +55,8 @@ async def apply(http, event):
         case "server.offline" if server:
             server["status"] = "sleeping" if data["reason"] == "sleeping" else "offline"
             server["players"] = None
+        case "server.first_player" if server:
+            pass  # nothing to change: the count comes with server.players_changed
         case _:
             # Back online, renamed, or new to you: read that one server again.
             await asyncio.sleep(2)  # it is there a moment after the event

@@ -103,6 +103,6 @@ def test_mistakes_of_ours_are_not_a_bad_request() -> None:
     for parsed in (json.loads(BODY), None):
         with pytest.raises(TypeError, match="raw body"):
             verify_webhook(secret=SECRET, headers=headers(), body=cast(Any, parsed))
-    for secret in ("", "whsec_%%%"):
+    for secret in ("", "whsec_", "whsec_%%%"):
         with pytest.raises(ValueError, match="signing secret"):
             verify_webhook(secret=secret, headers=headers(), body=BODY)

@@ -116,6 +116,8 @@ func apply(event Event) error {
 		if data.Reason == "sleeping" {
 			server.Status = "sleeping"
 		}
+	case known && event.Type == "server.first_player":
+		// Nothing to change: the count comes with server.players_changed.
 	default:
 		// Back online, renamed, or new to you: read that one server again.
 		time.Sleep(2 * time.Second) // it is there a moment after the event

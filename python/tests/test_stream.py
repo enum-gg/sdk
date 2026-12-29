@@ -488,15 +488,18 @@ async def test_track_keeps_the_servers_up_to_date_from_events_reading_them_once(
         await ws.send(event(4, "server.players_changed", {"previousPlayers": 4, "players": 0}, s=13))
         await until(lambda: len(seen) == 4)
         assert (players := servers["s"].players) and players.current == 0, "0 is not None"
-        await ws.send(event(5, "server.offline", {"reason": "sleeping"}, s=14))
-        await until(lambda: len(seen) == 5)
+        await ws.send(
+            event(5, "server.first_player", {"players": 1, "emptySince": at(1)}, s=13),
+            event(6, "server.offline", {"reason": "sleeping"}, s=14),
+        )
+        await until(lambda: len(seen) == 6)
         asleep = servers["s"]
         assert asleep.status == "sleeping" and asleep.players is None
         assert len(api.calls) == 1, "no reads for any of that"
 
         # Back online, and a server added since: the event does not say the rest.
-        await ws.send(event(6, "server.online", {}, s=20), event(7, s=21, on="new"))
-        await until(lambda: len(seen) == 7)
+        await ws.send(event(7, "server.online", {}, s=20), event(8, s=21, on="new"))
+        await until(lambda: len(seen) == 8)
         assert (players := servers["s"].players) and players.current == 5
         assert set(servers) == {"s", "new"}
         assert api.calls[1:] == ["GET /v1/servers/s", "GET /v1/servers/new"]

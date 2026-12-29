@@ -221,6 +221,7 @@ fn wanted(
         EventType::ModeChanged,
         EventType::VersionChanged,
         EventType::Renamed,
+        EventType::FirstPlayer,
         EventType::PlayersChanged,
     ];
     if !track {

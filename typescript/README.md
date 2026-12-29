@@ -12,8 +12,8 @@ Typed, no dependencies. Needs Node.js 22.4 or newer (or Bun). It is an ES module
 CommonJS project, load it with `await import('@enum-gg/sdk')`.
 
 ```sh
-curl -O https://enum.gg/sdk/enum-gg-sdk-0.6.0.tgz
-npm install ./enum-gg-sdk-0.6.0.tgz
+curl -O https://enum.gg/sdk/enum-gg-sdk-0.7.0.tgz
+npm install ./enum-gg-sdk-0.7.0.tgz
 ```
 
 It is not in the npm registry yet, so install it from that file, and keep the file
@@ -52,13 +52,14 @@ console.log('Connected. Waiting for something to change.');
 | `server.mode_changed` | The game mode changed | `previous`, `current` |
 | `server.version_changed` | The server was updated | `previous`, `current` |
 | `server.renamed` | The server changed its name | `previous`, `current` |
+| `server.first_player` | Somebody joined after nobody had been on for 10 minutes | `players`, `emptySince` |
 | `server.players_changed` | The number of players changed | `previousPlayers`, `players` |
 | `server.players_joined` | Somebody joined | `names`, `count`, `players` |
 | `server.players_left` | Somebody left | `names`, `count`, `players` |
 | `server.scoreboard_changed` | A score, ping or team changed | `rows`, `players` |
 
-The four about players are live only: they are not sent again after your bot was away. The
-number is what the game reports, and some games count bots.
+The last four are live only: they are not sent again after your bot was away. The number
+of players is what the game reports, and some games count bots.
 
 ## Show the current state without asking for it
 
